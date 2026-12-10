@@ -16,7 +16,7 @@ import * as store from './store.js'
 import { HOSTED } from './config.js'
 import { seal, open } from './secrets.js'
 import { readLink, readClaude, eventsFromPages, calendarAddress } from './calendar.js'
-import { SITES, browserName, signIn, readSite, forget } from './browser.js'
+import { SITES, browserName, signIn, readSite, forget, windowOpen } from './browser.js'
 import { ask } from './summarise.js'
 import { claudeCliAvailable } from './providers.js'
 import { suggest, dayPlan, freeTimes, clock, HOURS } from './planner.js'
@@ -118,7 +118,7 @@ export async function view(user, { now = Date.now() } = {}) {
   const today = new Date(now)
   return {
     calendars: me.sources.map(s => { const r = seen.get(s.id); return { id: s.id, kind: s.kind, site: s.site, name: s.name, readAt: r?.at ? new Date(r.at).toISOString() : null, reading: Boolean(r?.busy), error: r?.error || null, code: r?.code || null } }),
-    browser: browserName(),
+    browser: await browserName(),
     signingIn: signingIn.get(user.id || 'local') || null,
     canUseClaude: !HOSTED && await claudeCliAvailable(),
     reading: me.sources.some(s => seen.get(s.id)?.busy),
@@ -157,9 +157,9 @@ const signingIn = new Map()
  * Sign in to a calendar in Buddy's browser (again, if it is already connected).
  * Answers at once: the window may be open for minutes, and the page watches.
  */
-function openBrowser(user, site) {
+async function openBrowser(user, site) {
   if (!SITES[site]) throw fail(400, 'Choose which calendar to sign in to.')
-  if (!browserName()) throw fail(400, 'Signing in with a browser only works in the Buddy app on Windows.')
+  if (!await browserName()) throw fail(400, 'Signing in with a browser only works in the Buddy app on Windows.')
   const key = user.id || 'local', me = mine(user)
   if (['open', 'reading'].includes(signingIn.get(key)?.state)) throw fail(409, 'Buddy’s browser window is already open. Finish there and close it first.')
   signingIn.set(key, { site, state: 'open' })
@@ -185,6 +185,8 @@ export async function removeCalendar(user, id) {
   const me = mine(user)
   const source = me.sources.find(s => s.id === id)
   if (!source) throw fail(404, 'That calendar is gone already.')
+  // Open in front of them, it cannot be signed out of.
+  if (source.kind === 'browser' && await windowOpen()) throw fail(409, 'Close Buddy’s browser window first.')
   me.sources = me.sources.filter(s => s.id !== id)
   seen.delete(id)
   save()

@@ -11,10 +11,10 @@ test.after(() => rmSync(dir, { recursive: true, force: true }))
 let closeWindow, pageText = 'A page', signedOut = false, forgotten = 0, asked = 0
 const site = name => ({ name, start: 'https://x', home: [], pages: () => [] })
 mock.module('./browser.js', { namedExports: {
-  SITES: { google: site('Google Calendar'), outlook: site('Outlook.com') }, browserName: () => 'Chrome',
+  SITES: { google: site('Google Calendar'), outlook: site('Outlook.com') }, browserName: async () => 'Edge',
   signIn: () => new Promise(r => { closeWindow = r }),
   readSite: async () => { if (signedOut) throw Object.assign(new Error('You’re not signed in to Google Calendar in Buddy’s browser'), { code: 'signed-out' }); return [{ url: 'x', text: pageText }] },
-  forget: async () => { forgotten++ },
+  forget: async () => { forgotten++ }, windowOpen: async () => false,
 } })
 const soon = new Date(Date.now() + 2 * 3600_000), later = new Date(Date.now() + 3 * 3600_000)
 const local = d => new Date(d - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)

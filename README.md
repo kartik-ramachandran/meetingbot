@@ -180,8 +180,8 @@ finds a time you are free and writes the message to send. Meetings with a
 Teams, Meet or Zoom link get a **Send Buddy** button.
 
 - **Connecting a calendar:** in the Windows app, sign in with **Buddy's
-  browser**: a separate Chrome (or Edge) of its own, which cannot see your
-  everyday one. You sign in once, in an ordinary window; after that Buddy opens
+  browser**: your Windows default browser (Edge, Chrome…), opened as a separate
+  one of its own, which cannot see your everyday tabs. You sign in once, in an ordinary window; after that Buddy opens
   the calendar in the background every half hour and reads the words on the
   page, and the AI in the setup file picks out the events. It never clicks or
   types. Removing the calendar signs it out. Or paste a private link (Google's "Secret address

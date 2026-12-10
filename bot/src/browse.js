@@ -31,11 +31,13 @@ export const atHome = (address, home) => {
   try { const u = new URL(address); return u.protocol.startsWith('http') && home.includes(u.hostname) && !/\/(about|signin|login)\b/i.test(u.pathname) } catch { return false }
 }
 
-export async function read({ profile, channel, pages, home }) {
+export async function read({ profile, channel, exe, pages, home }) {
   const context = await chromium.launchPersistentContext(profile, {
-    channel, headless: true, acceptDownloads: false, viewport: { width: 1400, height: 2600 }, timeout: 30_000,
+    ...(channel ? { channel } : { executablePath: exe }), headless: true, acceptDownloads: false, viewport: { width: 1400, height: 2600 }, timeout: 30_000,
     // As an ordinary window would introduce itself: sites turn "headless" away.
-    ignoreDefaultArgs: ['--enable-automation'], args: ['--disable-blink-features=AutomationControlled', '--mute-audio'],
+    ignoreDefaultArgs: ['--enable-automation'], args: ['--disable-blink-features=AutomationControlled', '--mute-audio',
+      // Edge would sign itself in to Windows' own account (see server/browser.js).
+      '--disable-sync', '--disable-features=msImplicitSignin,msEdgeSyncConsent,msEdgeFirstRunExperience'],
   })
   try {
     const page = context.pages()[0] || await context.newPage()

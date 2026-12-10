@@ -1398,13 +1398,13 @@ function drawDay(day, token) {
   const sites = [['google', 'Google Calendar'], ['outlook', 'Outlook.com'], ['office', 'Outlook (work or school)']]
   const signInBox = day.browser && h('div', { class: 'day-signin' },
     h('p', {}, h('strong', {}, `Sign in with Buddy’s browser`)),
-    signing?.state === 'open' ? h('p', { class: 'alert info', role: 'status' }, `A ${day.browser} window has opened. Sign in there, wait until you can see your calendar, then close that window.`)
+    signing?.state === 'open' ? h('p', { class: 'alert info', role: 'status' }, `Your browser (${day.browser}) has opened. Sign in there, wait until you can see your calendar, then close that window.`)
       : signing?.state === 'reading' ? h('p', { class: 'alert info', role: 'status' }, 'Reading your calendar. This takes up to a minute…')
         : [
           signing?.state === 'failed' && h('p', { class: 'alert bad', role: 'alert' }, signing.error),
           h('div', { class: 'heartbeat-actions' }, sites.filter(([site]) => !day.calendars.some(c => c.site === site)).map(([site, label], i) =>
             h('button', { class: `${i ? 'secondary' : 'primary'} small`, type: 'button', onclick: () => open(site) }, label))),
-          h('p', { class: 'hint' }, `It opens a separate ${day.browser} that’s only for Buddy: it can’t see your other tabs, passwords or accounts. You sign in once; after that Buddy reads the calendar in the background, and your AI service picks out the events. For a work calendar, check your employer is happy with that.`)])
+          h('p', { class: 'hint' }, `It opens your default browser, ${day.browser}, as a separate one that’s only for Buddy: it can’t see your other tabs, passwords or accounts. You sign in once; after that Buddy reads the calendar in the background, and your AI service picks out the events. For a work calendar, check your employer is happy with that.`)])
   const adding = h('div', { class: 'day-connect' }, signInBox,
     h(day.browser ? 'details' : 'div', {}, day.browser && h('summary', {}, 'Other ways to connect'),
     h('label', { for: 'day-link' }, h('strong', {}, 'Paste your calendar’s private link')),
