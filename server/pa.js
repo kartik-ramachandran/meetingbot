@@ -119,7 +119,7 @@ export async function view(user, { now = Date.now() } = {}) {
   return {
     calendars: me.sources.map(s => { const r = seen.get(s.id); return { id: s.id, kind: s.kind, site: s.site, name: s.name, readAt: r?.at ? new Date(r.at).toISOString() : null, reading: Boolean(r?.busy), error: r?.error || null, code: r?.code || null } }),
     browser: await browserName(),
-    signingIn: signingIn.get(user.id || 'local') || null,
+    signingIn: signingFor(user),
     canUseClaude: !HOSTED && await claudeCliAvailable(),
     reading: me.sources.some(s => seen.get(s.id)?.busy),
     hours: me.hours,
@@ -150,18 +150,22 @@ export async function addCalendar(user, { kind, address, name, site } = {}) {
   save()
 }
 
-// Someone signing in, in Buddy's browser: user -> { site, state: 'open' | 'reading' | 'failed', error }.
+// Signing in, in Buddy's browser: "user site" -> { site, state: 'open' | 'reading' | 'failed', error }.
 const signingIn = new Map()
+const signingFor = user => [...signingIn].filter(([key]) => key.startsWith(`${user.id || 'local'} `)).map(([, s]) => s)
 
 /**
  * Sign in to a calendar in Buddy's browser (again, if it is already connected).
  * Answers at once: the window may be open for minutes, and the page watches.
+ * More can be added while it is open; all are read when it is closed.
  */
 async function openBrowser(user, site) {
   if (!SITES[site]) throw fail(400, 'Choose which calendar to sign in to.')
   if (!await browserName()) throw fail(400, 'Signing in with a browser only works in the Buddy app on Windows.')
-  const key = user.id || 'local', me = mine(user)
-  if (['open', 'reading'].includes(signingIn.get(key)?.state)) throw fail(409, 'Buddy’s browser window is already open. Finish there and close it first.')
+  const key = `${user.id || 'local'} ${site}`, me = mine(user), now = signingIn.get(key)?.state
+  if (now === 'reading') throw fail(409, 'Buddy is reading that one now.')
+  // Asked for twice: show it again in the same window, which is already being watched.
+  if (now === 'open') { signIn(site).catch(() => {}); return }
   signingIn.set(key, { site, state: 'open' })
   ;(async () => {
     const was = me.sources.find(s => s.kind === 'browser' && s.site === site)

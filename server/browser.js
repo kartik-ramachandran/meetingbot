@@ -78,32 +78,46 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 // for. This file is there for exactly as long as the browser is.
 const running = browser => existsSync(path.join(profileFor(browser), 'lockfile'))
 
-let opening = false              // a sign-in window is being opened, or is open
+let open = null                  // the sign-in window, from being asked for until it is closed
 let reading = false              // Buddy has it open in the background
 
 /** Whether Buddy's browser window is open in front of the person. */
 export async function windowOpen() {
-  const browser = opening || reading ? null : await find()
-  return opening || Boolean(browser && running(browser))
+  if (open) return true
+  const browser = reading ? null : await find()
+  return Boolean(browser && running(browser))
 }
 
-/** Open a window to sign in to a calendar. Resolves when the person closes it. */
+async function start(browser, site, args) {
+  const child = spawn(browser.exe, [`--user-data-dir=${profileFor(browser)}`, '--no-first-run', '--no-default-browser-check', '--disable-background-mode', '--hide-crash-restore-bubble', ...KEEP_TO_ITSELF, ...args, SITES[site].start], { stdio: 'ignore' })
+  await new Promise((resolve, reject) => { child.on('spawn', resolve); child.on('error', reject) })
+}
+
+/**
+ * Open a window to sign in to a calendar, or a tab in the one already open, so
+ * several can be signed in to at once. Resolves when the person closes it.
+ */
 export async function signIn(site, { args = [] } = {}) {
   if (!await browserName()) throw new Error('Buddy has no browser to use on this computer.')
-  if (opening) throw Object.assign(new Error('Buddy’s browser window is already open. Finish there and close it first.'), { status: 409 })
-  opening = true
-  try {
+  if (open) {
+    const { browser, closed } = open
+    await start(await browser, site, args)
+    return closed
+  }
+  const browser = find()
+  const closed = (async () => {
+    const b = await browser
     await queue                  // a background read in progress finishes first
-    const browser = await find()
-    await mkdir(profileFor(browser), { recursive: true })
-    const child = spawn(browser.exe, [`--user-data-dir=${profileFor(browser)}`, '--no-first-run', '--no-default-browser-check', '--disable-background-mode', '--hide-crash-restore-bubble', ...KEEP_TO_ITSELF, ...args, '--new-window', SITES[site].start], { stdio: 'ignore' })
-    await new Promise((resolve, reject) => { child.on('spawn', resolve); child.on('error', reject) })
-    for (let i = 0; i < 100 && !running(browser); i++) await sleep(200)
-    if (!running(browser)) throw new Error(`${browser.name} didn’t open`)
-    while (running(browser)) await sleep(500)
+    await mkdir(profileFor(b), { recursive: true })
+    await start(b, site, args)
+    for (let i = 0; i < 100 && !running(b); i++) await sleep(200)
+    if (!running(b)) throw new Error(`${b.name} didn’t open`)
+    while (running(b)) await sleep(500)
     // It finishes writing the sign-in down just after the window goes.
     await sleep(1500)
-  } finally { opening = false }
+  })().finally(() => { open = null })
+  open = { browser, closed }
+  return closed
 }
 
 let queue = Promise.resolve()    // one profile, so one thing at a time
@@ -118,7 +132,7 @@ export function readSite(site, from) {
 async function readNow(site, from) {
   const browser = await find()
   if (!browser) throw new Error('Buddy has no browser to use on this computer')
-  if (opening || running(browser)) throw new Error('Buddy’s browser window is open. Close it and I’ll carry on')
+  if (open || running(browser)) throw new Error('Buddy’s browser window is open. Close it and I’ll carry on')
   const { name, pages, home } = SITES[site]
   reading = true
   let answer

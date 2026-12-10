@@ -1321,6 +1321,8 @@ const SUGGESTION = {
   lunch: ['No lunch', ''], hours: ['Out of hours', ''], focus: ['Focus time', 'ok'],
 }
 
+let dayShown = null             // the last one drawn, while something on it is changing
+
 async function renderDay(token) {
   let day
   try { day = await api('/api/app/day') }
@@ -1329,10 +1331,13 @@ async function renderDay(token) {
     return
   }
   if (token !== renderToken) return
+  // Nothing new: leave the page as it is, so what is being typed or read stays put.
+  if (dayShown === JSON.stringify(day)) { pollTimer = setTimeout(() => { if (token === renderToken) renderDay(token) }, 2500); return }
   drawDay(day, token)
 }
 
 function drawDay(day, token) {
+  dayShown = null
   const again = () => { if (token === renderToken) renderDay(token) }
   const act = async (path, options) => {
     try { const next = await api(path, options); if (token === renderToken) drawDay(next, token) }
@@ -1393,18 +1398,22 @@ function drawDay(day, token) {
   const useClaude = h('button', { class: 'secondary small', type: 'button' }, 'Use my Claude account')
   useClaude.addEventListener('click', () => connect({ kind: 'claude' }, useClaude))
   // Signing in, in Buddy's own browser window.
-  const signing = day.signingIn
+  const signing = day.signingIn || []
+  const isOpen = signing.some(x => x.state === 'open')
   const open = site => act('/api/app/day/calendars', { method: 'POST', body: JSON.stringify({ kind: 'browser', site }) })
   const sites = [['google', 'Google Calendar'], ['outlook', 'Outlook.com'], ['office', 'Outlook (work or school)']]
+  const labelOf = site => sites.find(([s]) => s === site)?.[1]
   const signInBox = day.browser && h('div', { class: 'day-signin' },
-    h('p', {}, h('strong', {}, `Sign in with Buddy’s browser`)),
-    signing?.state === 'open' ? h('p', { class: 'alert info', role: 'status' }, `Your browser (${day.browser}) has opened. Sign in there, wait until you can see your calendar, then close that window.`)
-      : signing?.state === 'reading' ? h('p', { class: 'alert info', role: 'status' }, 'Reading your calendar. This takes up to a minute…')
-        : [
-          signing?.state === 'failed' && h('p', { class: 'alert bad', role: 'alert' }, signing.error),
-          h('div', { class: 'heartbeat-actions' }, sites.filter(([site]) => !day.calendars.some(c => c.site === site)).map(([site, label], i) =>
-            h('button', { class: `${i ? 'secondary' : 'primary'} small`, type: 'button', onclick: () => open(site) }, label))),
-          h('p', { class: 'hint' }, `It opens your default browser, ${day.browser}, as a separate one that’s only for Buddy: it can’t see your other tabs, passwords or accounts. You sign in once; after that Buddy reads the calendar in the background, and your AI service picks out the events. For a work calendar, check your employer is happy with that.`)])
+    h('p', {}, h('strong', {}, 'Sign in with Buddy’s browser')),
+    signing.filter(x => x.state === 'failed').map(x => h('p', { class: 'alert bad', role: 'alert' }, x.error.includes(labelOf(x.site)) ? x.error : `${labelOf(x.site)}: ${x.error}`)),
+    h('div', { class: 'heartbeat-actions' }, sites.filter(([site]) => !day.calendars.some(c => c.site === site)).map(([site, label], i) => {
+      const state = signing.find(x => x.site === site)?.state
+      return h('button', { class: `${state === 'open' || (!isOpen && !i) ? 'primary' : 'secondary'} small`, type: 'button', disabled: state === 'reading', onclick: () => open(site) },
+        state === 'reading' ? `Reading ${label}…` : state === 'open' ? `${label}: open` : label)
+    })),
+    isOpen ? h('p', { class: 'alert info', role: 'status' }, `Your browser (${day.browser}) is open. Sign in there, wait until you can see your calendar, then close that window. To add another, press its button: it opens in the same window.`)
+      : signing.some(x => x.state === 'reading') ? h('p', { class: 'alert info', role: 'status' }, 'Reading your calendar. This takes up to a minute…')
+        : h('p', { class: 'hint' }, `It opens your default browser, ${day.browser}, as a separate one that’s only for Buddy: it can’t see your other tabs, passwords or accounts. You sign in once; after that Buddy reads the calendar in the background, and your AI service picks out the events. For a work calendar, check your employer is happy with that.`))
   const adding = h('div', { class: 'day-connect' }, signInBox,
     h(day.browser ? 'details' : 'div', {}, day.browser && h('summary', {}, 'Other ways to connect'),
     h('label', { for: 'day-link' }, h('strong', {}, 'Paste your calendar’s private link')),
@@ -1449,7 +1458,7 @@ function drawDay(day, token) {
       h('details', {}, h('summary', {}, 'Connect another calendar'), adding)))
   }
   view.replaceChildren(...sections)
-  if (day.reading || ['open', 'reading'].includes(signing?.state)) pollTimer = setTimeout(again, 2500)
+  if (day.reading || signing.some(x => x.state !== 'failed')) { dayShown = JSON.stringify(day); pollTimer = setTimeout(again, 2500) }
 }
 
 // ---------------------------------------------------------------------------
@@ -1876,6 +1885,7 @@ async function route() {
     renderHeartbeat(token)
   } else if (onDay) {
     document.title = 'My day · Buddy'
+    dayShown = null
     view.replaceChildren(h('p', { class: 'muted' }, 'Loading…'))
     renderDay(token)
   } else {
