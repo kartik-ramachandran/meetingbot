@@ -246,7 +246,7 @@ export function closeSuggestion(user, id, status) {
 export const askedToJoin = text => /\b(join|send|go|going|attend|sit in|record|take notes|notes for|cover|hop (on|in)|jump (on|in)|dial in)\b/i.test(text)
 
 /** Whether something said to Buddy could be about the calendar: if not, there is no need to send it along. */
-export const aboutCalendar = text => /\b(calendar|diary|schedule|agenda|meetings?|clash(es)?|conflicts?|appointments?|free|busy|available|day|week|today|tomorrow|tonight|morning|afternoon|evening|(mon|tues|wednes|thurs|fri|satur|sun)days?|next|when|move|shuffle|reschedule|book|slot|lunch|break|focus|join|send|it|that|one|number|done|dismiss)\b/i.test(text)
+export const aboutCalendar = text => askedToJoin(text) || /\b(calendar|diary|schedule|agenda|meetings?|clash(es)?|conflicts?|appointments?|free|busy|available|day|week|today|tomorrow|tonight|morning|afternoon|evening|(mon|tues|wednes|thurs|fri|satur|sun)days?|next|when|move|shuffle|reschedule|book|slot|lunch|break|focus|join|send|it|that|one|number|done|dismiss)\b/i.test(text)
 
 /**
  * The calendar in words, for answering "what's my day like?". Null when no
@@ -260,7 +260,7 @@ export async function brief(user, { now = Date.now() } = {}) {
   if (!events.length && me.sources.every(s => !seen.get(s.id)?.at)) return { text: 'Their calendar could not be read just now.', suggestions: [], meetings: [] }
   // Meetings it could be sent to are numbered: the AI says which, and never sees a link.
   const meetings = []
-  const numbered = e => (joinable(e) ? ` [meeting ${meetings.push(e.key)}]` : '')
+  const numbered = e => (joinable(e) ? ` [meeting ${meetings.push(e.key)}]` : e.people && Date.parse(e.end) > now ? ' [no link to join]' : '')
   const line = e => `  - ${e.allDay ? 'all day' : `${clock(Date.parse(e.start))}–${clock(Date.parse(e.end))}`}: ${JSON.stringify(e.title)}${e.names.length ? ` with ${e.names.slice(0, 4).map(n => JSON.stringify(n)).join(', ')}${e.people > 4 ? ` and ${e.people - 4} more` : ''}` : ''}${e.reply === 'waiting' ? ' (not answered yet)' : ''}${numbered(e)}`
   const today = new Date(now)
   // Up to the third working day, so that on a Friday it can talk about Monday.

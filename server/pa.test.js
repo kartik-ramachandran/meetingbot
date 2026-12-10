@@ -106,7 +106,7 @@ test('only the person’s own words send Buddy to a meeting', () => {
 })
 
 test('the calendar only goes with questions that could be about it', () => {
-  for (const yes of ['What’s my day like?', 'any clashes', 'when am I free', 'who am I seeing on Monday', 'move it']) assert.ok(pa.aboutCalendar(yes), yes)
+  for (const yes of ['What’s my day like?', 'go to the design review too', 'any clashes', 'when am I free', 'who am I seeing on Monday', 'move it']) assert.ok(pa.aboutCalendar(yes), yes)
   for (const no of ['take a screenshot', 'what’s the capital of France?', 'latest news headlines', 'find my budget spreadsheet']) assert.ok(!pa.aboutCalendar(no), no)
 })
 
