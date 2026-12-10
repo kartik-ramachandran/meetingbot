@@ -653,6 +653,9 @@ export async function handleApp(req, res, { port }) {
   // The day in a few words, for the top of My day and for the robot to say.
   if (pathname === '/api/app/brief' && req.method === 'GET') return send(res, 200, await pa.morning(user, inbox.tally(user)))
 
+  // What Buddy speaks up about by itself (desktop/alerts.js).
+  if (pathname === '/api/app/alerts' && req.method === 'GET') return send(res, 200, { ...pa.alerts(user), emails: inbox.alerts(user) })
+
   // My day: the calendar, and what could move (pa.js). Nothing here changes a calendar.
   if (pathname === '/api/app/day' && req.method === 'GET') return send(res, 200, await pa.view(user))
   if (pathname === '/api/app/day/calendars' && req.method === 'POST') {

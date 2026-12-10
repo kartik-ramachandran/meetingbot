@@ -140,3 +140,11 @@ test('the morning brief is numbers and times, never what a meeting is about', as
   assert.equal(said.ready, true); assert.match(said.text, /today/)
   assert.ok(!/Review|Priya|https?:/.test(said.text))
 })
+
+test('it speaks up about a meeting about to start, and knows when they are in one', async () => {
+  const starts = events(await pa.view(me)).find(e => e.title === 'Review').start, t = Date.parse(starts)
+  assert.deepEqual(pa.alerts(me, { now: t - 6 * 60_000 }).soon, [])
+  const [one] = pa.alerts(me, { now: t - 4 * 60_000 }).soon
+  assert.equal(one.title, 'Review'); assert.match(one.id, /^soon:/); assert.ok(!('link' in one))
+  assert.equal(pa.alerts(me, { now: t - 60_000 }).busy, false); assert.equal(pa.alerts(me, { now: t + 60_000 }).busy, true)
+})

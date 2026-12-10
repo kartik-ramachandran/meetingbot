@@ -60,7 +60,7 @@ function show(value) {
   leaving = false
   clearTimeout(arrival); clearTimeout(wave); clearTimeout(exit)
   // Fetch the voice now, so it is ready the moment the robot arrives.
-  const spoken = `${value.title}. ${value.text}`
+  const spoken = value.say || `${value.title}. ${value.text}`
   const voice = value.speak ? Promise.resolve(bridge?.voice?.(spoken)).catch(() => null) : null
   document.getElementById('title').textContent = value.title
   document.getElementById('message').textContent = value.text
@@ -70,10 +70,10 @@ function show(value) {
   root.dataset.prop = prop
   document.querySelector('.robot svg').setAttribute('aria-label', prop === 'water'
     ? 'Buddy holding a glass of water' : prop === 'notebook' ? 'Buddy holding a notebook' : 'Buddy, your robot companion')
-  document.getElementById('primary').textContent = value.kind === 'meeting' ? 'Join meeting ↗' : value.kind === 'heartbeat' ? 'Open Heartbeat ↗' : value.demo ? 'Got it ✓' : care ? 'Done ✓' : 'Open notes ↗'
+  document.getElementById('primary').textContent = value.kind === 'meeting' ? 'Join meeting ↗' : value.kind === 'heartbeat' ? 'Open Heartbeat ↗' : value.kind === 'alert' ? 'Open My day ↗' : value.demo ? 'Got it ✓' : care ? 'Done ✓' : 'Open notes ↗'
   document.getElementById('snooze').hidden = !!value.demo
   document.getElementById('snooze').value = ''
-  document.querySelector('.bubble').setAttribute('aria-label', care ? 'Wellbeing reminder' : 'Meeting reminder')
+  document.querySelector('.bubble').setAttribute('aria-label', care ? 'Wellbeing reminder' : value.kind === 'alert' ? 'Email and calendar' : 'Meeting reminder')
   document.getElementById('notes').hidden = value.kind !== 'meeting' || !!value.demo
   // Left over from a conversation (companion-talk.js).
   document.getElementById('again').hidden = true

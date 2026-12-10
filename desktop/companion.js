@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { candidates, finishReminder } from './reminders.js'
+import { nextAlert, itemsOf, tell, tellAgain } from './alerts.js'
 import { KINDS, INTERVALS, wellbeingState, wellbeingCandidate, wellbeingShown, finishWellbeing, noteActivity } from './wellbeing.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -16,6 +17,10 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
   // Saved settings may switch hands-free on or off (a pause, the tray checkbox).
   const save = () => { savePrefs(); changed(); tellHandsFree() }
   const paused = () => state.enabled === false || state.pauseUntil > Date.now()
+  // Email and calendar alerts have their own switches: they carry on when the
+  // other reminders are off, and stop for "Quiet for 1 hour" like everything.
+  const alerts = state.alerts ||= { robot: true, speak: true, soon: true }
+  const alerting = () => alerts.robot && !(state.pauseUntil > Date.now())
   const request = async resource => {
     const response = await session.defaultSession.fetch(`${home}${resource}`, { signal: AbortSignal.timeout(8000) })
     if (!response.ok) throw new Error(`Reminder request: ${response.status}`)
@@ -44,8 +49,41 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
     briefChecked = Date.now()
     try {
       const brief = await request('api/app/brief')
-      return brief.ready ? { key: 'brief', demo: true, kind: 'demo', title: 'Good morning', text: brief.text, speak: true } : null
+      return brief.ready ? { key: 'brief', ids: [], kind: 'alert', title: 'Good morning', text: brief.text } : null
     } catch { return null }
+  }
+
+  /** What there is to speak up about: the server's /api/app/alerts, looked at once a minute. */
+  let news = null, newsAt = 0
+  async function latestNews(records) {
+    if (Date.now() - newsAt > 60_000) {
+      newsAt = Date.now()
+      try { news = await request('api/app/alerts') } catch { news = null }
+    }
+    // Buddy's own reminder covers a meeting it is going to.
+    const going = (records || []).map(m => Date.parse(m.joinAt)).filter(Number.isFinite)
+    return news && { ...news, soon: (news.soon || []).filter(s => Date.parse(s.start) > Date.now() && !going.some(t => Math.abs(t - Date.parse(s.start)) < 600_000)) }
+  }
+
+  /** Tell them: the morning brief first, then whatever is new. In a meeting, it waits. */
+  async function speakUp(records, inMeeting) {
+    const now = await latestNews(records)
+    if (!now || current || closed || !alerting()) return
+    if (inMeeting || now.busy) return
+    const walkIn = a => console.log(`[companion] walking in (${a.kind === 'alert' ? a.key : a.kind})`) || show({ key: `alert:${a.ids.join()}`, kind: 'alert', ids: a.ids, title: a.title, text: a.text, say: a.say || a.text, speak: alerts.speak }, true)
+    const brief = await morningBrief()
+    if (current || closed || !alerting()) return
+    if (brief) {
+      state.briefed = new Date().toDateString()
+      // It has the numbers in it already.
+      const known = itemsOf(now).filter(i => i.kind === 'email' || (i.kind === 'clash' && new Date(i.start).toDateString() === state.briefed)).map(i => i.id)
+      tell(state, known)
+      walkIn(brief)
+      savePrefs()
+      return
+    }
+    const next = nextAlert(now, state)
+    if (next) { walkIn(next); tell(state, next.ids); savePrefs() }
   }
 
   /** After "check my stuff": wait for the check (a few minutes at most), then say what it found. */
@@ -132,7 +170,12 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
       }
       return
     }
-    if (reminder.key === 'brief') { hide(); if (action === 'open') openPage('#/day'); return }
+    if (reminder.kind === 'alert') {
+      hide()
+      if (action === 'open') openPage('#/day')
+      else if (minutes && reminder.ids.length) { tellAgain(state, reminder.ids, Number(minutes)); savePrefs() }
+      return
+    }
     acting = true
     try {
       if (['join', 'open'].includes(action) && reminder.id) {
@@ -156,30 +199,32 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
     }
   }
   async function tick() {
-    if (busy || closed || !ready || paused()) return
+    if (busy || closed || !ready || (paused() && !alerting())) return
     busy = true
     try {
       // Away from the computer counts as a break for the wellbeing timers.
       const idleSeconds = powerMonitor.getSystemIdleTime()
       const wasAway = wellbeingState(state).away
-      noteActivity(state, idleSeconds)
+      if (!paused()) noteActivity(state, idleSeconds)
       if (wasAway !== state.wellbeing.away) savePrefs()
       let records = null
       try { records = await meetings() }
       catch { if (current?.id) hide() /* Offline or signed out: never surface cached private content. */ }
-      if (closed || paused()) return
+      if (closed || (paused() && !alerting())) return
       if (records && current?.id && !candidates(records, state).some(r => r.key === current.key)) hide()
       if (!current && Date.now() - lastShown > 15_000) {
-        const next = records ? candidates(records, state)[0] : null
+        const off = paused()
+        const next = records && !off ? candidates(records, state)[0] : null
         // Wellbeing reminders wait for a moment with no meeting reminder, and
         // never interrupt a meeting the notetaker is in.
         const inMeeting = (records || []).some(m => ['joining', 'recording'].includes(m.status))
         if (records && inMeeting !== inMeetingNow) { inMeetingNow = inMeeting; tellHandsFree() }
-        const brief = next || inMeeting ? null : await morningBrief()
-        const urgent = next || brief || inMeeting ? null : await heartbeatAlert()
-        const care = next || brief || urgent ? null : wellbeingCandidate(state, { inMeeting, idleSeconds })
+        // Nobody there to tell? Then it waits until they are back.
+        if (!next && records && alerting() && idleSeconds < 300 && powerMonitor.getSystemIdleState(300) !== 'locked') await speakUp(records, inMeeting)
+        if (current || off) return
+        const urgent = next || inMeeting ? null : await heartbeatAlert()
+        const care = next || urgent ? null : wellbeingCandidate(state, { inMeeting, idleSeconds })
         if (next) show(next)
-        else if (brief) { show(brief); if (current === brief) { state.briefed = new Date().toDateString(); save() } }
         else if (urgent) show(urgent)
         else if (care) { show(care); if (current === care) { wellbeingShown(state); save() } }
         else if (!state.introduced && records) show(greeting)
@@ -417,6 +462,12 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
     return { heard: reply.heard, say, show, listen: Boolean(reply.listen) }
   }
 
+  // Tray menu: how it tells them about email and the calendar.
+  function alertsMenu() {
+    const item = (key, label) => ({ label, type: 'checkbox', checked: alerts[key] !== false, click: i => { alerts[key] = i.checked; save(); tick() } })
+    return { label: 'Email and calendar alerts', submenu: [item('robot', 'The robot walks in and tells me'), item('speak', 'It says so out loud'), { type: 'separator' }, item('soon', 'Before meetings in my calendar too')] }
+  }
+
   // Tray menu: which wellbeing reminders, how often, and whether it speaks.
   function wellbeingMenu() {
     const w = wellbeingState(state)
@@ -535,6 +586,7 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
       { label: 'Meet your robot', enabled: !paused(), click: () => { hide(); show(greeting) } },
       { label: state.pauseUntil > Date.now() ? 'Resume reminders' : 'Pause for one hour', click: () => { state.pauseUntil = state.pauseUntil > Date.now() ? 0 : Date.now() + 3_600_000; hide(); save(); tick() } },
       { label: 'Hide for now', click: () => act('snooze') },
+      alertsMenu(),
       wellbeingMenu(),
       { label: 'Position', submenu: ['left', 'right'].map(corner => ({ label: `Bottom ${corner}`, type: 'radio', checked: state.corner === corner, click: () => { state.corner = corner; hide(); save() } })) },
       { label: 'Screen', submenu: [

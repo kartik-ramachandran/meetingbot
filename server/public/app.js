@@ -1823,6 +1823,7 @@ async function renderHelp(token) {
       bullets(
         h('span', {}, h('strong', {}, 'It never sends. '), 'Save to Gmail drafts puts the reply in your drafts, word for word as you see it, to the people it shows. You send it from Gmail.'),
         h('span', {}, h('strong', {}, 'Ask it. '), '“What’s in my inbox?”, “Who’s waiting on me?”, “Check my email.”'),
+        h('span', {}, h('strong', {}, 'It comes and tells you. '), 'The robot walks in when an email needs an answer, when two meetings clash, and five minutes before a meeting in your calendar. Never while you’re in one. Change it from the tray icon → Robot companion → Email and calendar alerts.'),
         h('span', {}, h('strong', {}, 'Where it goes. '), 'It reads through the Gmail connection on your own Claude account, so the emails it opens go to Claude. Buddy keeps them in memory only, not on disk.'),
         h('span', {}, h('strong', {}, 'The morning brief. '), 'On weekday mornings the robot walks over and says how many meetings you have, when the first is, whether any clash, and how many emails need you. Numbers and times only, so it’s fine to hear in an open office.'))),
     helpSection('heartbeat', 'heartbeat', 'Heartbeat: what needs you',

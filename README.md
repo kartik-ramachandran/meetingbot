@@ -222,6 +222,13 @@ look over and change.
 - **The morning brief:** on weekdays from 8am, once, the robot says how many
   meetings you have, when the first is, whether any clash, and how many emails
   need you. Numbers and times only. It is also at the top of My day.
+- **It comes and tells you:** the robot walks in when an email needs an answer,
+  when two meetings clash in the next three days, and five minutes before a
+  meeting in your calendar. Once each; never while you are in a meeting (it
+  waits until after), and 8am to 8pm on weekdays (weekends: only what is urgent).
+  Aloud it says who an email is from, not what it says. Tray icon → Robot
+  companion → **Email and calendar alerts** to change or stop it; it is separate
+  from **Enable reminders**.
 - **Where it goes:** the emails it opens go to your own Claude account. Buddy
   keeps them in memory only; `inbox.json` holds only whether it is on and which
   threads are dealt with.

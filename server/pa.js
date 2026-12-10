@@ -19,7 +19,7 @@ import { readLink, readClaude, eventsFromPages, eventsFromOutlook, calendarAddre
 import { SITES, browserName, signIn, readSite, forget, windowOpen, usedBefore, findLink } from './browser.js'
 import { ask } from './summarise.js'
 import { claudeCliAvailable } from './providers.js'
-import { suggest, dayPlan, freeTimes, clock, HOURS } from './planner.js'
+import { suggest, dayPlan, freeTimes, takesTime, clock, HOURS } from './planner.js'
 
 const FILE = process.env.PA_FILE || path.join(path.dirname(path.resolve(store.OUT)), 'pa.json')
 // A link costs nothing to read again; asking Claude uses that person's account.
@@ -247,6 +247,23 @@ export const askedToJoin = text => /\b(join|send|go|going|attend|sit in|record|t
 
 /** Whether something said to Buddy could be about the calendar: if not, there is no need to send it along. */
 export const aboutCalendar = text => askedToJoin(text) || /\b(calendar|diary|schedule|agenda|meetings?|clash(es)?|conflicts?|appointments?|free|busy|available|day|week|today|tomorrow|tonight|morning|afternoon|evening|(mon|tues|wednes|thurs|fri|satur|sun)days?|next|when|move|shuffle|reschedule|book|slot|lunch|break|focus|join|send|it|that|one|number|done|dismiss)\b/i.test(text)
+
+/**
+ * What is worth speaking up about (desktop/alerts.js): meetings about to
+ * start, and clashes in the next few days. `busy`: in one of them now.
+ * Reads nothing: the calendars are kept read in the background (startDay).
+ */
+export function alerts(user, { now = Date.now() } = {}) {
+  const me = mine(user), events = eventsOf(user)
+  const starts = e => Date.parse(e.start)
+  const withPeople = events.filter(e => takesTime(e) && (e.people || e.link))
+  return {
+    busy: withPeople.some(e => e.reply !== 'waiting' && starts(e) <= now && Date.parse(e.end) > now),
+    soon: withPeople.filter(e => starts(e) > now && starts(e) <= now + 5 * 60_000).map(e => ({ id: `soon:${e.key}`, title: e.title, start: e.start, canJoin: joinable(e) })),
+    clashes: suggest(events, { now, hours: me.hours, limit: 20 }).filter(s => s.kind === 'clash' && !me.closed[s.id] && Date.parse(s.event.start) < now + 72 * 3600_000)
+      .map(s => ({ id: `clash:${s.id}`, title: s.title, start: s.event.start })),
+  }
+}
 
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`
 

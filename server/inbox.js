@@ -87,6 +87,11 @@ export function brief(user) {
   return `${list.length ? list.map((i, n) => `  ${n + 1}. ${JSON.stringify(i.subject)} with ${JSON.stringify(i.from)} (${what[i.kind]}${i.urgent ? ', urgent' : ''}): ${JSON.stringify(i.why)}${i.draft ? ' A reply is ready for them to look over on My day.' : ''}`).join('\n') : '  nothing needs them'}\n  (read ${new Date(now.at).toLocaleTimeString('en-GB')})`
 }
 
+/** What is worth speaking up about (desktop/alerts.js): someone waiting, or anything for today. */
+export const alerts = user => (mine(user).on ? open(user) : []).filter(i => i.kind === 'reply' || i.urgent)
+  // The last message is part of the id: one more in the same thread is news again.
+  .map(i => ({ id: `mail:${i.id}:${i.message || ''}`, from: i.from, why: i.why, urgent: i.urgent }))
+
 /** How many of each, for the morning brief: numbers only. */
 export const tally = user => { const n = { reply: 0, waiting: 0, todo: 0 }; for (const i of mine(user).on ? open(user) : []) n[i.kind]++; return n }
 
