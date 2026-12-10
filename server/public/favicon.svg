@@ -1,12 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
-  <rect width="48" height="48" rx="14" fill="#243d31"/>
-  <g stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M21 11v19h-7a6 6 0 0 1 0-12h1a6 6 0 0 1 6 6M39 11v19h-7a6 6 0 0 1 0-12h1a6 6 0 0 1 6 6"/>
-  </g>
-  <g fill="#b3d497">
-    <circle cx="21" cy="10" r="2"/><circle cx="39" cy="10" r="2"/>
-    <rect x="13" y="22" width="3" height="5" rx="1.5"/>
-    <rect x="31" y="22" width="3" height="5" rx="1.5"/>
-  </g>
-  <path d="M19 36q5 5 10 0" stroke="#b3d497" stroke-width="2.5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>Buddy</title>
+  <rect width="64" height="64" rx="16" fill="#fff"/>
+  <rect x="9" y="18" width="12" height="30" rx="6" fill="#233f32"/>
+  <rect x="26" y="7" width="12" height="49" rx="6" fill="#88a67a"/>
+  <rect x="43" y="25" width="12" height="23" rx="6" fill="#233f32"/>
 </svg>
