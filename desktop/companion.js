@@ -5,11 +5,11 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { candidates, finishReminder } from './reminders.js'
-import { nextAlert, itemsOf, tell, tellAgain } from './alerts.js'
+import { nextAlert, itemsOf, tell } from './alerts.js'
 import { KINDS, INTERVALS, wellbeingState, wellbeingCandidate, wellbeingShown, finishWellbeing, noteActivity } from './wellbeing.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp = () => {}, openPage = () => openApp(), changed }) {
+export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp = () => {}, openPage = () => openApp(), notify = () => {}, changed }) {
   const state = prefs.companion ||= { enabled: true, corner: 'right', notes: [] }
   if (['tom', 'jerry', 'thomas', 'ironman'].includes(state.avatarStyle)) { state.avatarStyle = 'robot'; savePrefs() }
   let overlay, ready = false, current = null, busy = false, acting = false, expiry, lastShown = 0, closed = false
@@ -17,10 +17,11 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
   // Saved settings may switch hands-free on or off (a pause, the tray checkbox).
   const save = () => { savePrefs(); changed(); tellHandsFree() }
   const paused = () => state.enabled === false || state.pauseUntil > Date.now()
-  // Email and calendar alerts have their own switches: they carry on when the
-  // other reminders are off, and stop for "Quiet for 1 hour" like everything.
-  const alerts = state.alerts ||= { robot: true, speak: true, soon: true }
-  const alerting = () => alerts.robot && !(state.pauseUntil > Date.now())
+  // Email and calendar alerts are Windows notifications, not the robot, with
+  // their own switches: they carry on when the other reminders are off, and stop for "Quiet for 1 hour" like everything.
+  const alerts = state.alerts ||= {}
+  for (const was of ['robot', 'speak', 'toast']) delete alerts[was]      // the robot used to say them
+  const alerting = () => alerts.on !== false && !(state.pauseUntil > Date.now())
   const request = async resource => {
     const response = await session.defaultSession.fetch(`${home}${resource}`, { signal: AbortSignal.timeout(8000) })
     if (!response.ok) throw new Error(`Reminder request: ${response.status}`)
@@ -49,7 +50,7 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
     briefChecked = Date.now()
     try {
       const brief = await request('api/app/brief')
-      return brief.ready ? { key: 'brief', ids: [], kind: 'alert', title: 'Good morning', text: brief.text } : null
+      return brief.ready ? { title: 'Good morning', text: brief.text } : null
     } catch { return null }
   }
 
@@ -60,30 +61,29 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
       newsAt = Date.now()
       try { news = await request('api/app/alerts') } catch { news = null }
     }
-    // Buddy's own reminder covers a meeting it is going to.
-    const going = (records || []).map(m => Date.parse(m.joinAt)).filter(Number.isFinite)
+    // Buddy's own reminder, when those are on, covers a meeting it is going to.
+    const going = paused() ? [] : records.filter(m => ['scheduled', 'starting', 'joining', 'recording'].includes(m.status)).map(m => Date.parse(m.joinAt)).filter(Number.isFinite)
     return news && { ...news, soon: (news.soon || []).filter(s => Date.parse(s.start) > Date.now() && !going.some(t => Math.abs(t - Date.parse(s.start)) < 600_000)) }
   }
 
-  /** Tell them: the morning brief first, then whatever is new. In a meeting, it waits. */
-  async function speakUp(records, inMeeting) {
+  /** Tell them: the morning brief first, then whatever is new. One at a time. */
+  async function speakUp(records) {
     const now = await latestNews(records)
-    if (!now || current || closed || !alerting()) return
-    if (inMeeting || now.busy) return
-    const walkIn = a => console.log(`[companion] walking in (${a.kind === 'alert' ? a.key : a.kind})`) || show({ key: `alert:${a.ids.join()}`, kind: 'alert', ids: a.ids, title: a.title, text: a.text, say: a.say || a.text, speak: alerts.speak }, true)
-    const brief = await morningBrief()
-    if (current || closed || !alerting()) return
+    if (!now || closed || !alerting()) return
+    const busyNow = now.busy || records.some(m => ['joining', 'recording'].includes(m.status))
+    const tellThem = a => notify({ title: a.title, text: a.text, silent: busyNow || alerts.sound === false, click: () => openPage('#/day') })
+    const brief = busyNow ? null : await morningBrief()
+    if (closed || !alerting()) return
     if (brief) {
       state.briefed = new Date().toDateString()
       // It has the numbers in it already.
-      const known = itemsOf(now).filter(i => i.kind === 'email' || (i.kind === 'clash' && new Date(i.start).toDateString() === state.briefed)).map(i => i.id)
-      tell(state, known)
-      walkIn(brief)
+      tell(state, itemsOf(now).filter(i => i.kind === 'email' || (i.kind === 'clash' && new Date(i.start).toDateString() === state.briefed)).map(i => i.id))
+      tellThem(brief)
       savePrefs()
       return
     }
-    const next = nextAlert(now, state)
-    if (next) { walkIn(next); tell(state, next.ids); savePrefs() }
+    const next = nextAlert({ ...now, busy: busyNow }, state)
+    if (next) { tellThem(next); tell(state, next.ids); savePrefs() }
   }
 
   /** After "check my stuff": wait for the check (a few minutes at most), then say what it found. */
@@ -170,12 +170,6 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
       }
       return
     }
-    if (reminder.kind === 'alert') {
-      hide()
-      if (action === 'open') openPage('#/day')
-      else if (minutes && reminder.ids.length) { tellAgain(state, reminder.ids, Number(minutes)); savePrefs() }
-      return
-    }
     acting = true
     try {
       if (['join', 'open'].includes(action) && reminder.id) {
@@ -212,6 +206,8 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
       catch { if (current?.id) hide() /* Offline or signed out: never surface cached private content. */ }
       if (closed || (paused() && !alerting())) return
       if (records && current?.id && !candidates(records, state).some(r => r.key === current.key)) hide()
+      // Nobody there to tell? Then it waits until they are back.
+      if (records && alerting() && idleSeconds < 300 && powerMonitor.getSystemIdleState(300) !== 'locked') await speakUp(records)
       if (!current && Date.now() - lastShown > 15_000) {
         const off = paused()
         const next = records && !off ? candidates(records, state)[0] : null
@@ -219,9 +215,7 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
         // never interrupt a meeting the notetaker is in.
         const inMeeting = (records || []).some(m => ['joining', 'recording'].includes(m.status))
         if (records && inMeeting !== inMeetingNow) { inMeetingNow = inMeeting; tellHandsFree() }
-        // Nobody there to tell? Then it waits until they are back.
-        if (!next && records && alerting() && idleSeconds < 300 && powerMonitor.getSystemIdleState(300) !== 'locked') await speakUp(records, inMeeting)
-        if (current || off) return
+        if (off) return
         const urgent = next || inMeeting ? null : await heartbeatAlert()
         const care = next || urgent ? null : wellbeingCandidate(state, { inMeeting, idleSeconds })
         if (next) show(next)
@@ -465,7 +459,7 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
   // Tray menu: how it tells them about email and the calendar.
   function alertsMenu() {
     const item = (key, label) => ({ label, type: 'checkbox', checked: alerts[key] !== false, click: i => { alerts[key] = i.checked; save(); tick() } })
-    return { label: 'Email and calendar alerts', submenu: [item('robot', 'The robot walks in and tells me'), item('speak', 'It says so out loud'), { type: 'separator' }, item('soon', 'Before meetings in my calendar too')] }
+    return { label: 'Email and calendar alerts', submenu: [item('on', 'Notify me'), item('sound', 'With a sound'), { type: 'separator' }, item('soon', 'Before meetings in my calendar too')] }
   }
 
   // Tray menu: which wellbeing reminders, how often, and whether it speaks.
@@ -499,8 +493,9 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
   })
   // Above every app and page, full-screen ones included. Windows can drop the
   // flag when the window is hidden between reminders, so it is set again each
-  // time the robot comes on (onTop), and checked while it is on screen.
-  onTop()
+  // time the robot comes on (onTop), and checked while it is on screen. Not
+  // onTop here: raising a hidden window shows it, and the robot walks on.
+  overlay.setAlwaysOnTop(true, 'screen-saver')
   setInterval(() => { if (overlay && !overlay.isDestroyed() && overlay.isVisible()) onTop() }, 3000).unref?.()
   overlay.setContentProtection(true)
   overlay.setIgnoreMouseEvents(true, { forward: true })

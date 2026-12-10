@@ -1554,14 +1554,12 @@ function drawDay(day, token) {
 
   // Open before? It stays open when the page is drawn again.
   const moreOpen = Boolean(view.querySelector('.day-more')?.open)
-  const sections = [h('h1', {}, 'My day'), day.brief?.ready && h('p', { class: 'day-brief' }, icon('robot'), h('span', {}, day.brief.text))].filter(Boolean)
-  const email = mailCard(day.mail, { act, again })
+  const sections = [h('h1', {}, 'My day'), day.brief?.ready && h('p', { class: 'day-brief' }, icon('robot'), h('span', {}, day.brief.text)), mailCard(day.mail, { act, again })].filter(Boolean)
   if (!day.calendars.length) {
     sections.push(h('section', { class: 'card' },
       h('h2', {}, icon('scheduled'), 'Connect your calendar'),
       h('p', {}, 'Buddy looks at the week ahead and tells you what clashes, where you have no break, and what could move and to when. It writes the message for you to send.'),
       h('p', { class: 'hint' }, 'It only reads. It never moves, accepts, declines or sends anything.'), adding))
-    if (email) sections.push(email)
   } else {
     const from = h('input', { type: 'time', value: day.hours.start, 'aria-label': 'Start of your working day' })
     const until = h('input', { type: 'time', value: day.hours.end, 'aria-label': 'End of your working day' })
@@ -1577,7 +1575,6 @@ function drawDay(day, token) {
         h('span', { class: 'day-hours' }, 'I work from ', from, ' to ', until)),
       h('details', { class: 'day-more', open: signing.length > 0 || moreOpen }, h('summary', {}, icon('scheduled'), 'Connect another calendar'), adding)))
     if (day.days.some(d => d.events.length)) sections.push(weekCalendar(day))
-    if (email) sections.push(email)
     sections.push(h('section', { class: 'card' }, h('h2', {}, icon('tip'), 'What I’d change'),
       day.suggestions.length ? h('ul', { class: 'heartbeat-list' }, day.suggestions.map(suggestion))
         : h('p', { class: 'muted' }, day.reading && !day.calendars.some(c => c.readAt) ? 'Reading your calendar…' : 'Nothing. Your week looks fine.'),
@@ -1823,9 +1820,9 @@ async function renderHelp(token) {
       bullets(
         h('span', {}, h('strong', {}, 'It never sends. '), 'Save to Gmail drafts puts the reply in your drafts, word for word as you see it, to the people it shows. You send it from Gmail.'),
         h('span', {}, h('strong', {}, 'Ask it. '), '“What’s in my inbox?”, “Who’s waiting on me?”, “Check my email.”'),
-        h('span', {}, h('strong', {}, 'It comes and tells you. '), 'The robot walks in when an email needs an answer, when two meetings clash, and five minutes before a meeting in your calendar. Never while you’re in one. Change it from the tray icon → Robot companion → Email and calendar alerts.'),
+        h('span', {}, h('strong', {}, 'It tells you. '), 'You get a Windows notification when an email needs an answer, when two meetings clash, and five minutes before a meeting in your calendar. While you’re in a meeting, only the next one. Change it from the tray icon → Robot companion → Email and calendar alerts.'),
         h('span', {}, h('strong', {}, 'Where it goes. '), 'It reads through the Gmail connection on your own Claude account, so the emails it opens go to Claude. Buddy keeps them in memory only, not on disk.'),
-        h('span', {}, h('strong', {}, 'The morning brief. '), 'On weekday mornings the robot walks over and says how many meetings you have, when the first is, whether any clash, and how many emails need you. Numbers and times only, so it’s fine to hear in an open office.'))),
+        h('span', {}, h('strong', {}, 'The morning brief. '), 'On weekday mornings a Windows notification says how many meetings you have, when the first is, whether any clash, and how many emails need you. Numbers and times only, so it’s fine on a shared screen.'))),
     helpSection('heartbeat', 'heartbeat', 'Heartbeat: what needs you',
       h('p', {}, 'Heartbeat checks your work in the background, every hour from 7am to 6pm on weekdays, and keeps a list on the ', h('a', { href: '#/heartbeat' }, 'Heartbeat'), ' page: P0 for today, P1 for this week, P2 good to know. Each has where it came from, how sure it is, and one next step. For a P0 the robot walks over.'),
       bullets(

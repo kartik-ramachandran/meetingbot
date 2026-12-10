@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { nextAlert, tell, tellAgain } from './alerts.js'
+import { nextAlert, tell } from './alerts.js'
 
 const now = new Date(2026, 11, 11, 14, 0).getTime()      // a Friday, 2pm
 const email = { id: 'mail:a:1', from: 'Sam Lee <sam@example.com>', why: 'Wants the secret budget by 5pm.', urgent: true }
@@ -14,24 +14,22 @@ test('the most pressing first, each told once', () => {
 })
 test('several of a kind are told together', () => {
   const a = nextAlert({ emails: [email, { ...email, id: 'mail:b:1', from: 'Priya', urgent: false }] }, {}, now)
-  assert.deepEqual(a.ids, ['mail:a:1', 'mail:b:1']); assert.equal(a.title, '2 emails need you')
+  assert.deepEqual(a.ids, ['mail:a:1', 'mail:b:1']); assert.equal(a.title, '2 emails need you, 1 of them today')
 })
-test('what is heard never says what it is about', () => {
+test('a notification never says what it is about', () => {
   const a = nextAlert({ emails: [email] }, {}, now), b = nextAlert({ clashes: [clash] }, {}, now)
-  for (const said of [a.say, a.title]) assert.ok(!/budget|@/.test(said))
-  for (const said of [b.say, b.title]) assert.ok(!/Design|Planning/.test(said))
-  assert.equal(b.say, 'Two of your meetings clash today at 3pm.')
+  for (const said of [a.text, a.title]) assert.ok(!/budget|@/.test(said))
+  for (const said of [b.text, b.title]) assert.ok(!/Design|Planning/.test(said))
+  assert.equal(b.text, 'Today at 3pm. Click to see what could move.')
+})
+test('in a meeting, only the next meeting; the rest waits', () => {
+  assert.equal(nextAlert({ busy: true, emails: [email], clashes: [clash] }, {}, now), null)
+  assert.equal(nextAlert({ busy: true, emails: [email], soon: [soon] }, {}, now).kind, 'soon')
 })
 test('something new in the same thread is told again', () => {
   const state = {}; tell(state, [email.id], now)
   assert.equal(nextAlert({ emails: [email] }, state, now), null)
   assert.ok(nextAlert({ emails: [{ ...email, id: 'mail:a:2' }] }, state, now))
-})
-test('snoozed, it comes back', () => {
-  const state = {}; tell(state, [email.id], now); tellAgain(state, [email.id], 10, now)
-  assert.equal(nextAlert({ emails: [email] }, state, now + 9 * 60_000), null)
-  assert.ok(nextAlert({ emails: [email] }, state, now + 10 * 60_000))
-  tell(state, [email.id], now + 10 * 60_000); assert.equal(nextAlert({ emails: [email] }, state, now + 11 * 60_000), null)
 })
 test('quiet at night and at weekends', () => {
   const night = new Date(2026, 11, 11, 21, 0).getTime(), sat = new Date(2026, 11, 12, 11, 0).getTime()

@@ -233,7 +233,15 @@ Details are in ${path.join(data, 'buddy.log')}.\n\nIf another copy is running, q
   }
   tray = new Tray(icon())
   tray.on('click', showWindow)
-  companion = createCompanion({ home: URL_HOME, prefs, savePrefs, changed: updateTray, openApp: showWindow,
+  // A Windows notification. From the tray icon, so it works without being installed.
+  let clicked = null
+  tray.on('balloon-click', () => { clicked?.(); clicked = null })
+  tray.on('balloon-show', () => console.log('[desktop] notification shown'))
+  const notify = ({ title, text, silent, click }) => {
+    clicked = click
+    tray.displayBalloon({ icon: icon(), title, content: text.slice(0, 250), noSound: silent === true, respectQuietTime: true })
+  }
+  companion = createCompanion({ home: URL_HOME, prefs, savePrefs, changed: updateTray, openApp: showWindow, notify,
     openMeeting: id => { showWindow(); win.loadURL(`${URL_HOME}#/meetings/${encodeURIComponent(id)}`) },
     openPage: hash => { showWindow(); win.loadURL(`${URL_HOME}${hash}`) },
   })
