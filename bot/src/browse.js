@@ -33,7 +33,7 @@ export const atHome = (address, home) => {
 
 export async function read({ profile, channel, exe, pages, home }) {
   const context = await chromium.launchPersistentContext(profile, {
-    ...(channel ? { channel } : { executablePath: exe }), headless: true, acceptDownloads: false, viewport: { width: 1400, height: 2600 }, timeout: 30_000,
+    ...(channel ? { channel } : { executablePath: exe }), headless: true, acceptDownloads: false, viewport: { width: 1600, height: 4000 }, timeout: 30_000,
     // As an ordinary window would introduce itself: sites turn "headless" away.
     ignoreDefaultArgs: ['--enable-automation'], args: ['--disable-blink-features=AutomationControlled', '--mute-audio',
       // Edge would sign itself in to Windows' own account (see server/browser.js).

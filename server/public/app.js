@@ -1494,6 +1494,8 @@ function drawDay(day, token) {
     day.canUseClaude && !day.calendars.some(c => c.kind === 'claude') && h('p', {}, 'Or, if Google Calendar is connected to your Claude account (claude.ai → Settings → Connectors): ', useClaude)),
     problem)
 
+  // Open before? It stays open when the page is drawn again.
+  const moreOpen = Boolean(view.querySelector('.day-more')?.open)
   const sections = [h('h1', {}, 'My day')]
   if (!day.calendars.length) {
     sections.push(h('section', { class: 'card' },
@@ -1501,18 +1503,6 @@ function drawDay(day, token) {
       h('p', {}, 'Buddy looks at the week ahead and tells you what clashes, where you have no break, and what could move and to when. It writes the message for you to send.'),
       h('p', { class: 'hint' }, 'It only reads. It never moves, accepts, declines or sends anything.'), adding))
   } else {
-    if (day.days.some(d => d.events.length)) sections.push(weekCalendar(day))
-    sections.push(h('section', { class: 'card' }, h('h2', {}, icon('tip'), 'What I’d change'),
-      day.suggestions.length ? h('ul', { class: 'heartbeat-list' }, day.suggestions.map(suggestion))
-        : h('p', { class: 'muted' }, day.reading && !day.calendars.some(c => c.readAt) ? 'Reading your calendar…' : 'Nothing. Your week looks fine.'),
-      day.suggestions.some(s => s.move) && h('p', { class: 'hint' }, 'Buddy can only see your calendar, so check a new time suits everyone else.')))
-    // The next two working days in full, with a way to send Buddy to them.
-    const soon = day.days.filter(d => d.events.length || d === day.days[0]).slice(0, 2)
-    for (const d of soon) {
-      sections.push(h('section', { class: 'card' },
-        h('h2', {}, d.name[0].toUpperCase() + d.name.slice(1), h('span', { class: 'day-load' }, d.meetings ? `${d.meetings} meeting${d.meetings === 1 ? '' : 's'} · ${hoursOf(d.minutes)}` : 'Free')),
-        d.events.length ? h('ul', { class: 'day-list' }, d.events.map(event)) : h('p', { class: 'muted' }, 'Nothing on.')))
-    }
     const from = h('input', { type: 'time', value: day.hours.start, 'aria-label': 'Start of your working day' })
     const until = h('input', { type: 'time', value: day.hours.end, 'aria-label': 'End of your working day' })
     const keep = () => act('/api/app/day/hours', { method: 'POST', body: JSON.stringify({ start: from.value, end: until.value }) })
@@ -1525,7 +1515,19 @@ function drawDay(day, token) {
       h('div', { class: 'heartbeat-actions' },
         h('button', { class: 'secondary small', type: 'button', disabled: day.reading, onclick: async () => { try { await api('/api/app/day/refresh', { method: 'POST', body: '{}' }) } catch (e) { toast(e.message) } again() } }, day.reading ? 'Reading…' : 'Read again'),
         h('span', { class: 'day-hours' }, 'I work from ', from, ' to ', until)),
-      h('details', {}, h('summary', {}, 'Connect another calendar'), adding)))
+      h('details', { class: 'day-more', open: signing.length > 0 || moreOpen }, h('summary', {}, icon('scheduled'), 'Connect another calendar'), adding)))
+    if (day.days.some(d => d.events.length)) sections.push(weekCalendar(day))
+    sections.push(h('section', { class: 'card' }, h('h2', {}, icon('tip'), 'What I’d change'),
+      day.suggestions.length ? h('ul', { class: 'heartbeat-list' }, day.suggestions.map(suggestion))
+        : h('p', { class: 'muted' }, day.reading && !day.calendars.some(c => c.readAt) ? 'Reading your calendar…' : 'Nothing. Your week looks fine.'),
+      day.suggestions.some(s => s.move) && h('p', { class: 'hint' }, 'Buddy can only see your calendar, so check a new time suits everyone else.')))
+    // The next two working days in full, with a way to send Buddy to them.
+    const soon = day.days.filter(d => d.events.length || d === day.days[0]).slice(0, 2)
+    for (const d of soon) {
+      sections.push(h('section', { class: 'card' },
+        h('h2', {}, d.name[0].toUpperCase() + d.name.slice(1), h('span', { class: 'day-load' }, d.meetings ? `${d.meetings} meeting${d.meetings === 1 ? '' : 's'} · ${hoursOf(d.minutes)}` : 'Free')),
+        d.events.length ? h('ul', { class: 'day-list' }, d.events.map(event)) : h('p', { class: 'muted' }, 'Nothing on.')))
+    }
   }
   view.replaceChildren(...sections)
   if (day.reading || signing.some(x => x.state !== 'failed')) { dayShown = JSON.stringify(day); pollTimer = setTimeout(again, 2500) }

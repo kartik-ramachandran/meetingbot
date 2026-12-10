@@ -871,3 +871,10 @@ input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
 .week-key .clash::before { border-left-color: var(--bad); background: color-mix(in srgb, var(--bad) 13%, var(--surface)); }
 .week-key .maybe::before { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--brand) 30%, var(--surface)) 0 3px, var(--surface) 3px 6px); }
 .week-key .idea::before { border: 1.5px dashed var(--brand); background: none; }
+
+.day-more { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.day-more > summary { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; list-style: none; padding: 8px 14px; border: 1.5px solid var(--line); border-radius: 999px; }
+.day-more > summary::before { content: none !important; }
+.day-more > summary::-webkit-details-marker { display: none; }
+.day-more > summary:hover { border-color: var(--brand); }
+.day-more[open] > summary { margin-bottom: 8px; background: color-mix(in srgb, var(--brand) 8%, transparent); }

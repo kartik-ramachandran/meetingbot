@@ -19,11 +19,12 @@ const READER = path.join(BOT_DIR, 'src', 'browse.js')
 const READ_TIMEOUT_MS = 120_000
 const SECRET = /KEY|SECRET|PASSWORD|TOKEN|DATABASE_URL|CONNECTION_STRING|CLIENT_ID/i
 
-const ymd = d => `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
-const week = base => (from) => [`${base}/view/week`, `${base}/view/week/${ymd(new Date(from.getFullYear(), from.getMonth(), from.getDate() + 7))}`]
+// The week has every detail; the month has the weeks after it. (An address for
+// next week alone is ignored: Outlook always opens on this one.)
+const views = base => () => [`${base}/view/week`, `${base}/view/month`]
 const OUTLOOK = ['outlook.live.com', 'outlook.office.com', 'outlook.office365.com', 'outlook.cloud.microsoft']
-const personal = { home: OUTLOOK, pages: week('https://outlook.live.com/calendar/0') }
-const work = { home: OUTLOOK, pages: week('https://outlook.office.com/calendar') }
+const personal = { home: OUTLOOK, pages: views('https://outlook.live.com/calendar/0') }
+const work = { home: OUTLOOK, pages: views('https://outlook.office.com/calendar') }
 /**
  * The calendars it can read: where to sign in, then what to open and which
  * addresses mean it worked. Outlook has two homes, and people sign in to either
