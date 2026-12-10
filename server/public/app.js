@@ -1321,6 +1321,74 @@ const SUGGESTION = {
   lunch: ['No lunch', ''], hours: ['Out of hours', ''], focus: ['Focus time', 'ok'],
 }
 
+/** Side by side when they overlap: which lane each is in, of how many. */
+function lanes(events) {
+  const out = [], sorted = [...events].sort((a, b) => a.from - b.from || b.to - a.to)
+  let group = [], until = 0
+  const settle = () => { const n = Math.max(0, ...group.map(e => e.lane)) + 1; for (const e of group) e.of = n; group = [] }
+  for (const e of sorted) {
+    if (group.length && e.from >= until) { settle(); until = 0 }
+    const taken = group.filter(x => x.to > e.from).map(x => x.lane)
+    e.lane = 0
+    while (taken.includes(e.lane)) e.lane++
+    group.push(e); out.push(e)
+    until = Math.max(until, e.to)
+  }
+  settle()
+  return out
+}
+
+/** The week as a calendar, with where Buddy would move things drawn in. */
+function weekCalendar(day) {
+  const HOUR = 46, minutes = iso => { const d = new Date(iso); return d.getHours() * 60 + d.getMinutes() }
+  const weekend = d => [0, 6].includes(new Date(d.date).getDay())
+  const cols = day.days.filter((d, i) => !weekend(d) || i === 0 || d.events.length)
+  const sameDay = (iso, d) => new Date(iso).toDateString() === new Date(d.date).toDateString()
+  const parts = cols.map(d => {
+    const start = Date.parse(d.date), end = start + 86_400_000
+    const timed = d.events.filter(e => !e.allDay).map(e => ({ ...e, from: Date.parse(e.start) <= start ? 0 : minutes(e.start), to: Date.parse(e.end) >= end ? 1440 : minutes(e.end) || 1440 }))
+    const ideas = day.suggestions.flatMap(s => [s.move && { title: s.event.title, ...s.move.to, idea: 'move' }, s.hold && { title: 'Focus time', ...s.hold, idea: 'hold' }]).filter(x => x && sameDay(x.start, d)).map(x => ({ ...x, names: [], from: minutes(x.start), to: minutes(x.end) }))
+    return { d, all: d.events.filter(e => e.allDay), shown: lanes([...timed, ...ideas]) }
+  })
+  const every = parts.flatMap(p => p.shown)
+  const first = Math.floor(Math.min(minutes(`2000-01-01T${day.hours.start}`), ...every.map(e => e.from)) / 60)
+  const last = Math.ceil(Math.max(minutes(`2000-01-01T${day.hours.end}`), ...every.map(e => e.to)) / 60)
+  const y = m => (m / 60 - first) * HOUR
+  const label = hour => new Date(2000, 0, 1, hour).toLocaleTimeString([], { hour: 'numeric' })
+  const clock = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const now = new Date()
+  const block = e => {
+    const tall = y(e.to) - y(e.from)
+    const el = h('li', { class: `week-event${e.idea ? ' idea' : ''}${e.clash ? ' clash' : ''}${e.reply === 'tentative' || e.reply === 'waiting' ? ' maybe' : ''}${e.busy === false || e.reply === 'declined' ? ' free' : ''}${!e.idea && Date.parse(e.end) < now ? ' over' : ''}`,
+      title: `${e.idea === 'move' ? 'Could move here: ' : e.idea ? 'Could keep free: ' : ''}${e.title}\n${clock(e.start)} – ${clock(e.end)}${e.names.length ? `\nwith ${e.names.join(', ')}` : ''}${e.where ? `\n${e.where}` : ''}` },
+      h('strong', {}, e.idea === 'move' ? `→ ${e.title}` : e.title), tall >= 34 && h('span', {}, `${clock(e.start)} – ${clock(e.end)}`),
+      e.clash && h('span', { class: 'skip' }, 'Clash'))
+    el.style.top = `${y(e.from)}px`
+    el.style.height = `${Math.max(16, tall - 2)}px`
+    el.style.left = `${(100 / e.of) * e.lane}%`
+    el.style.width = `calc(${100 / e.of}% - 3px)`
+    return el
+  }
+  const grid = h('div', { class: 'week', role: 'group', 'aria-label': 'Your week' },
+    h('div', { class: 'week-corner' }),
+    parts.map(p => h('div', { class: `week-head${sameDay(now, p.d) ? ' today' : ''}` },
+      h('strong', {}, new Date(p.d.date).toLocaleDateString([], { weekday: 'short' })), h('span', {}, new Date(p.d.date).getDate()),
+      p.all.map(e => h('span', { class: 'week-all', title: e.title }, e.title)))),
+    h('div', { class: 'week-hours', 'aria-hidden': 'true' }, Array.from({ length: last - first }, (_, i) => { const t = h('span', {}, label(first + i)); t.style.top = `${i * HOUR}px`; return t })),
+    parts.map(p => {
+      const col = h('ol', { class: 'week-day', 'aria-label': new Date(p.d.date).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) }, p.shown.map(block))
+      if (sameDay(now, p.d)) { const line = h('li', { class: 'week-now', 'aria-hidden': 'true' }); line.style.top = `${y(now.getHours() * 60 + now.getMinutes())}px`; if (now.getHours() >= first && now.getHours() < last) col.append(line) }
+      return col
+    }))
+  grid.style.setProperty('--days', cols.length)
+  grid.style.setProperty('--tall', `${(last - first) * HOUR}px`)
+  grid.style.setProperty('--hour', `${HOUR}px`)
+  return h('section', { class: 'card' }, h('h2', {}, icon('scheduled'), 'Your week',
+    h('span', { class: 'day-load' }, `${day.days.reduce((n, d) => n + d.meetings, 0)} meetings`)),
+    h('div', { class: 'week-scroll', tabindex: '0', role: 'region', 'aria-label': 'Week calendar' }, grid),
+    h('p', { class: 'week-key hint' }, h('span', { class: 'k' }, 'Meeting'), h('span', { class: 'k clash' }, 'Clash'), h('span', { class: 'k maybe' }, 'Not confirmed'), day.suggestions.some(s => s.move || s.hold) && h('span', { class: 'k idea' }, 'Where I’d move it')))
+}
+
 let dayShown = null             // the last one drawn, while something on it is changing
 
 async function renderDay(token) {
@@ -1413,7 +1481,7 @@ function drawDay(day, token) {
     })),
     isOpen ? h('p', { class: 'alert info', role: 'status' }, `Your browser (${day.browser}) is open. Sign in there, wait until you can see your calendar, then close that window. To add another, press its button: it opens in the same window.`)
       : signing.some(x => x.state === 'reading') ? h('p', { class: 'alert info', role: 'status' }, 'Reading your calendar. This takes up to a minute…')
-        : h('p', { class: 'hint' }, `It opens your default browser, ${day.browser}, as a separate one that’s only for Buddy: it can’t see your other tabs, passwords or accounts. You sign in once; after that Buddy reads the calendar in the background, and your AI service picks out the events. For a work calendar, check your employer is happy with that.`))
+        : h('p', { class: 'hint' }, `It opens your default browser, ${day.browser}, as a separate one that’s only for Buddy: it can’t see your other tabs, passwords or accounts. You sign in once; after that Buddy reads the calendar in the background, and reads the events: Outlook on this computer, Google with your AI service. For a work calendar, check your employer is happy with that.`))
   const adding = h('div', { class: 'day-connect' }, signInBox,
     h(day.browser ? 'details' : 'div', {}, day.browser && h('summary', {}, 'Other ways to connect'),
     h('label', { for: 'day-link' }, h('strong', {}, 'Paste your calendar’s private link')),
@@ -1433,12 +1501,14 @@ function drawDay(day, token) {
       h('p', {}, 'Buddy looks at the week ahead and tells you what clashes, where you have no break, and what could move and to when. It writes the message for you to send.'),
       h('p', { class: 'hint' }, 'It only reads. It never moves, accepts, declines or sends anything.'), adding))
   } else {
+    if (day.days.some(d => d.events.length)) sections.push(weekCalendar(day))
     sections.push(h('section', { class: 'card' }, h('h2', {}, icon('tip'), 'What I’d change'),
       day.suggestions.length ? h('ul', { class: 'heartbeat-list' }, day.suggestions.map(suggestion))
         : h('p', { class: 'muted' }, day.reading && !day.calendars.some(c => c.readAt) ? 'Reading your calendar…' : 'Nothing. Your week looks fine.'),
       day.suggestions.some(s => s.move) && h('p', { class: 'hint' }, 'Buddy can only see your calendar, so check a new time suits everyone else.')))
-    for (const d of day.days) {
-      if (!d.events.length && ![day.days[0], day.days[1]].includes(d)) continue
+    // The next two working days in full, with a way to send Buddy to them.
+    const soon = day.days.filter(d => d.events.length || d === day.days[0]).slice(0, 2)
+    for (const d of soon) {
       sections.push(h('section', { class: 'card' },
         h('h2', {}, d.name[0].toUpperCase() + d.name.slice(1), h('span', { class: 'day-load' }, d.meetings ? `${d.meetings} meeting${d.meetings === 1 ? '' : 's'} · ${hoursOf(d.minutes)}` : 'Free')),
         d.events.length ? h('ul', { class: 'day-list' }, d.events.map(event)) : h('p', { class: 'muted' }, 'Nothing on.')))
@@ -1684,7 +1754,7 @@ async function renderHelp(token) {
         h('span', {}, h('strong', {}, 'It only reads. '), 'Buddy never moves, accepts or declines a meeting, and never sends the message: you copy it and send it yourself.'),
         h('span', {}, h('strong', {}, 'It sees only your calendar. '), 'A new time is free for you, but check that it suits everyone else.'),
         h('span', {}, h('strong', {}, 'Ask it. '), '“What’s my day like?”, “Do I have any clashes?”, “When am I free tomorrow?”, “What should I move?”'),
-        h('span', {}, h('strong', {}, 'Where it goes. '), 'The suggestions are worked out on this computer. When you ask Buddy about your day, the next three working days go to the AI that answers you. Connecting through Claude reads the calendar with your own Claude account.'))),
+        h('span', {}, h('strong', {}, 'Where it goes. '), 'The suggestions are worked out on this computer. When you ask Buddy about your day, the next three working days go to the AI that answers you. Outlook’s page is read on this computer; Google’s goes to your AI service to pick out the events. Connecting through Claude reads the calendar with your own Claude account.'))),
     helpSection('heartbeat', 'heartbeat', 'Heartbeat: what needs you',
       h('p', {}, 'Heartbeat checks your work in the background, every hour from 7am to 6pm on weekdays, and keeps a list on the ', h('a', { href: '#/heartbeat' }, 'Heartbeat'), ' page: P0 for today, P1 for this week, P2 good to know. Each has where it came from, how sure it is, and one next step. For a P0 the robot walks over.'),
       bullets(

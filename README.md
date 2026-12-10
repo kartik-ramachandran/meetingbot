@@ -173,7 +173,7 @@ is off it matches file names in Desktop, Documents, Downloads and OneDrive.
 
 ### My day: an assistant for your calendar
 
-The **My day** page looks at the week ahead and says what it would change:
+The **My day** page shows your week as a calendar and says what it would change:
 meetings that clash, days with no break or no lunch, invitations waiting for an
 answer, and time worth keeping for focused work. Where something could move, it
 finds a time you are free and writes the message to send. Meetings with a
@@ -183,8 +183,8 @@ Teams, Meet or Zoom link get a **Send Buddy** button.
   browser**: your Windows default browser (Edge, Chrome…), opened as a separate
   one of its own, which cannot see your everyday tabs. You sign in once, in an ordinary window; after that Buddy opens
   the calendar in the background every half hour and reads the words on the
-  page, and the AI in the setup file picks out the events. It never clicks or
-  types. Removing the calendar signs it out. Or paste a private link (Google's "Secret address
+  page. Outlook's are read on the computer; for Google, the AI in the setup file
+  picks out the events. It never clicks or types. Removing the calendar signs it out. Or paste a private link (Google's "Secret address
   in iCal format", or the published ICS link from Outlook or iCloud). Or, with
   Google Calendar connected to your Claude account (claude.ai → Settings →
   Connectors), choose **Use my Claude account**: the Claude CLI reads it, with
@@ -192,8 +192,9 @@ Teams, Meet or Zoom link get a **Send Buddy** button.
 - **It only reads.** Nothing in it can move, accept, decline or send anything.
 - **Asking:** "what's my day like?", "do I have any clashes?", "when am I free
   tomorrow?", "what should I move?"
-- **Where it goes:** a calendar read in the browser goes to your AI service,
-  as the words on its page, when it has changed. Clashes and free times are worked out on the computer, by
+- **Where it goes:** a Google Calendar read in the browser goes to your AI
+  service, as the words on its page, when it has changed; Outlook's page does
+  not. Clashes and free times are worked out on the computer, by
   `server/planner.js`, not by the AI. When you ask out loud, the next three
   working days go to the AI that answers. Events are kept in memory only; a private
   link is kept in `pa.json`, encrypted when `DATA_KEY` is set.

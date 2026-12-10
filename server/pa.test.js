@@ -8,10 +8,10 @@ const dir = mkdtempSync(path.join(tmpdir(), 'pa-'))
 Object.assign(process.env, { OUT_DIR: path.join(dir, 'recordings'), SETTINGS_FILE: path.join(dir, 's.json') })
 test.after(() => rmSync(dir, { recursive: true, force: true }))
 
-let windows = [], pageText = 'A page', signedOut = false, forgotten = 0, asked = 0
+let windows = [], before = false, pageText = 'A page', signedOut = false, forgotten = 0, asked = 0
 const site = name => ({ name, start: 'https://x', home: [], pages: () => [] })
 mock.module('./browser.js', { namedExports: {
-  SITES: { google: site('Google Calendar'), outlook: site('Outlook.com') }, browserName: async () => 'Edge',
+  SITES: { google: site('Google Calendar'), outlook: { ...site('Outlook.com'), outlook: true } }, usedBefore: async () => before, browserName: async () => 'Edge',
   signIn: site => new Promise(r => { windows.push({ site, r }) }),
   readSite: async () => { if (signedOut) throw Object.assign(new Error('You’re not signed in to Google Calendar in Buddy’s browser'), { code: 'signed-out' }); return [{ url: 'x', text: pageText }] },
   forget: async () => { forgotten++ }, windowOpen: async () => false,
@@ -57,6 +57,30 @@ test('closing the window without signing in connects nothing', async () => {
   const v = await settle(x => x.signingIn[0]?.state === 'failed')
   assert.match(v.signingIn[0].error, /not signed in/); assert.equal(v.calendars.length, 1)
   signedOut = false
+})
+
+test('signed in already: it connects without opening a window, and only opens one if that fails', async () => {
+  before = true
+  await pa.addCalendar(me, { kind: 'browser', site: 'outlook' })
+  const v = await settle(x => x.calendars.length === 2); assert.equal(windows.length, 0)
+  await pa.removeCalendar(me, v.calendars[1].id); signedOut = true
+  await pa.addCalendar(me, { kind: 'browser', site: 'outlook' }); await settle(x => x.signingIn[0]?.state === 'open'); assert.equal(windows.length, 1)
+  signedOut = false; closeWindow()
+  const w = await settle(x => x.calendars.length === 2); await pa.removeCalendar(me, w.calendars[1].id); before = false
+})
+
+test('Outlook is read without asking the AI', async () => {
+  const n = asked, at = new Date(Date.now() + 3600_000), words = `${at.toLocaleDateString('en-US', { weekday: 'long' })}, ${at.toLocaleDateString('en-US', { month: 'long', day: '2-digit', year: 'numeric' })}`
+  const was = pageText; pageText = `Title: Calendar - Me - Outlook\nPrivate thing, ${at.toTimeString().slice(0, 5)} to 23:59, ${words}, Busy`
+  await pa.addCalendar(me, { kind: 'browser', site: 'outlook' }); await settle(x => x.signingIn[0]?.state === 'open'); closeWindow()
+  const v = await settle(x => x.calendars.some(c => c.site === 'outlook') && !x.signingIn.length)
+  assert.ok(events(v).some(e => e.title === 'Private thing')); assert.equal(asked, n)
+  await pa.removeCalendar(me, v.calendars.find(c => c.site === 'outlook').id); pageText = was
+})
+
+test('the calendar only goes with questions that could be about it', () => {
+  for (const yes of ['What’s my day like?', 'any clashes', 'when am I free', 'who am I seeing on Monday', 'move it']) assert.ok(pa.aboutCalendar(yes), yes)
+  for (const no of ['take a screenshot', 'what’s the capital of France?', 'latest news headlines', 'find my budget spreadsheet']) assert.ok(!pa.aboutCalendar(no), no)
 })
 
 test('two can be signed in to in the one window, and each is read when it closes', async () => {

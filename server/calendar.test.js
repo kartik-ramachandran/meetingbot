@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseCalendar, calendarAddress, meetingLink, eventsFromAnswer, readClaude, cliArgs } from './calendar.js'
+import { parseCalendar, calendarAddress, meetingLink, eventsFromAnswer, readClaude, cliArgs, outlookEvent, eventsFromOutlook } from './calendar.js'
 
 const from = new Date('2026-12-07T00:00:00Z'), to = new Date('2026-12-14T00:00:00Z')
 const cal = (...events) => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'X-WR-CALNAME:me@example.com',
@@ -50,6 +50,26 @@ test('meeting links are found, and nothing that only looks like one', () => {
   assert.equal(meetingLink(null, 'x https://meet.google.com/abc-defg-hij y'), 'https://meet.google.com/abc-defg-hij')
   assert.equal(meetingLink('https://us02web.zoom.us/j/123?pwd=a&amp;b'), 'https://us02web.zoom.us/j/123?pwd=a&b')
   for (const no of ['https://evil.example/teams.microsoft.com/meet/1', 'https://zoom.us.evil.example/j/1', 'http://meet.google.com/abc-defg-hij']) assert.equal(meetingLink(no), null, no)
+})
+
+test('Outlook’s own words for an event', () => {
+  const on = (h, m, d = 14) => new Date(2026, 11, d, h, m).toISOString()
+  const e = outlookEvent('Review: plan, phase 2, 10:00 to 11:15, Monday, December 14, 2026, Room 4, By Sam Lee, Tentative, Recurring event', 'Me Too')
+  assert.equal(e.title, 'Review: plan, phase 2'); assert.equal(e.start, on(10, 0)); assert.equal(e.end, on(11, 15)); assert.equal(e.where, 'Room 4')
+  assert.deepEqual([e.mine, e.reply, e.recurring, e.names, e.people], [false, 'tentative', true, ['Sam Lee'], 1])
+  const own = outlookEvent('School run, 08:00 to 09:00, Monday, December 14, 2026, Busy'); assert.deepEqual([own.mine, own.people], [true, 0])
+  assert.equal(outlookEvent('Mine, 9:30 AM to 1:00 PM, Monday, December 14, 2026, By Me Too, Busy', 'Me Too').mine, true)
+  assert.equal(outlookEvent('Mine, 9:30 AM to 1:00 PM, Monday, 14 December 2026, Busy').end, on(13, 0))
+  assert.equal(outlookEvent('Out, 13:30 to 14:00, Monday, December 14, 2026, By Sam Lee, Free').busy, false)
+  assert.equal(outlookEvent('Late, 23:00 to 00:30, Monday, December 14, 2026, Busy').end, on(0, 30, 15))
+  const off = outlookEvent('Leave, all day event, Monday, December 14, 2026, Out of office'); assert.deepEqual([off.allDay, off.busy, off.end], [true, true, on(0, 0, 15)])
+  for (const not of ['30, November, 2026', 'Go to next week 2026, December 14-18', '2026, December 07-11, change to a month', 'Canceled: Review, 10:00 to 11:00, Monday, December 14, 2026, Busy', 'New event', '']) assert.equal(outlookEvent(not), null, not)
+})
+
+test('a page of Outlook: each event once, only the days asked for', () => {
+  const text = 'Title: Calendar - Me Too - Outlook\n' + ['A, 10:00 to 11:00, Wednesday, December 09, 2026, Busy', 'A, 10:00 to 11:00, Wednesday, December 09, 2026, Busy', 'B, 10:00 to 11:00, Friday, December 25, 2026, Busy', 'C, 10:00 to 11:00, Thursday, December 10, 2026, By Me Too, Busy'].join('\n')
+  const list = eventsFromOutlook([{ text }, { text }], from, to)
+  assert.deepEqual(list.map(e => [e.title, e.mine]), [['A', true], ['C', true]])
 })
 
 test('the CLI may only read the calendar', () => {

@@ -838,3 +838,36 @@ input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
 .day-hours { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
 .day-hours input { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
 @media (max-width: 640px) { .day-event { grid-template-columns: 1fr; gap: 6px; } .day-event button { justify-self: start; } .day-connect .row { flex-direction: column; } }
+
+/* My day: the week as a calendar */
+.week-scroll { overflow-x: auto; margin: 0 -4px; padding: 0 4px; }
+.week-scroll:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 40%, transparent); border-radius: 12px; }
+.week { display: grid; grid-template-columns: 52px repeat(var(--days), minmax(104px, 1fr)); min-width: max-content; }
+.week-head { display: flex; flex-direction: column; gap: 2px; align-items: center; padding: 4px 4px 10px; font-size: 13px; color: var(--muted); min-width: 0; }
+.week-head > span:nth-child(2) { font-size: 19px; line-height: 30px; min-width: 30px; text-align: center; color: var(--ink); border-radius: 999px; }
+.week-head.today strong { color: var(--brand); }
+.week-head.today > span:nth-child(2) { background: var(--brand); color: #fff; }
+.week-all { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--brand) 14%, transparent); color: var(--ink); }
+.week-hours { position: relative; height: var(--tall); }
+.week-hours span { position: absolute; right: 8px; transform: translateY(-50%); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.week-hours span:first-child { transform: none; }
+.week-day { position: relative; height: var(--tall); list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--line); background: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px var(--hour)); }
+.week-day:last-child { border-right: 1px solid var(--line); }
+.week-event { position: absolute; margin-left: 2px; padding: 2px 6px; overflow: hidden; border-radius: 7px; border-left: 3px solid var(--brand); background: color-mix(in srgb, var(--brand) 15%, var(--surface)); font-size: 11.5px; line-height: 1.25; color: var(--ink); }
+.week-event strong { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.week-event span { color: var(--muted); font-size: 11px; }
+.week-event:hover { z-index: 3; box-shadow: 0 2px 10px rgb(20 40 30 / 18%); }
+.week-event.clash { border-left-color: var(--bad); background: color-mix(in srgb, var(--bad) 13%, var(--surface)); }
+.week-event.maybe { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--brand) 16%, var(--surface)) 0 5px, color-mix(in srgb, var(--brand) 6%, var(--surface)) 5px 10px); }
+.week-event.maybe.clash { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--bad) 15%, var(--surface)) 0 5px, color-mix(in srgb, var(--bad) 6%, var(--surface)) 5px 10px); }
+.week-event.free { border-left-color: var(--line); background: color-mix(in srgb, var(--muted) 8%, var(--surface)); }
+.week-event.idea { border: 1.5px dashed var(--brand); background: color-mix(in srgb, var(--surface) 80%, transparent); }
+.week-event.over { opacity: .5; }
+.week-now { position: absolute; left: 0; right: 0; height: 2px; background: var(--bad); z-index: 2; pointer-events: none; }
+.week-now::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+.week-key { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; }
+.week-key .k { display: inline-flex; align-items: center; gap: 6px; }
+.week-key .k::before { content: ""; width: 14px; height: 12px; border-radius: 3px; border-left: 3px solid var(--brand); background: color-mix(in srgb, var(--brand) 15%, var(--surface)); }
+.week-key .clash::before { border-left-color: var(--bad); background: color-mix(in srgb, var(--bad) 13%, var(--surface)); }
+.week-key .maybe::before { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--brand) 30%, var(--surface)) 0 3px, var(--surface) 3px 6px); }
+.week-key .idea::before { border: 1.5px dashed var(--brand); background: none; }

@@ -21,11 +21,18 @@ const SECRET = /KEY|SECRET|PASSWORD|TOKEN|DATABASE_URL|CONNECTION_STRING|CLIENT_
 
 const ymd = d => `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
 const week = base => (from) => [`${base}/view/week`, `${base}/view/week/${ymd(new Date(from.getFullYear(), from.getMonth(), from.getDate() + 7))}`]
-/** The calendars it can read: where to sign in, what to open, and which addresses mean it worked. */
+const OUTLOOK = ['outlook.live.com', 'outlook.office.com', 'outlook.office365.com', 'outlook.cloud.microsoft']
+const personal = { home: OUTLOOK, pages: week('https://outlook.live.com/calendar/0') }
+const work = { home: OUTLOOK, pages: week('https://outlook.office.com/calendar') }
+/**
+ * The calendars it can read: where to sign in, then what to open and which
+ * addresses mean it worked. Outlook has two homes, and people sign in to either
+ * kind of account from either, so whichever was chosen, both are tried.
+ */
 export const SITES = {
-  google: { name: 'Google Calendar', start: 'https://calendar.google.com/calendar/r/agenda', home: ['calendar.google.com'], pages: () => ['https://calendar.google.com/calendar/r/agenda'] },
-  outlook: { name: 'Outlook.com', start: 'https://outlook.live.com/calendar/0/view/week', home: ['outlook.live.com'], pages: week('https://outlook.live.com/calendar/0') },
-  office: { name: 'Outlook (work or school)', start: 'https://outlook.office.com/calendar/view/week', home: ['outlook.office.com', 'outlook.office365.com', 'outlook.cloud.microsoft'], pages: week('https://outlook.office.com/calendar') },
+  google: { name: 'Google Calendar', start: 'https://calendar.google.com/calendar/r/agenda', tries: [{ home: ['calendar.google.com'], pages: () => ['https://calendar.google.com/calendar/r/agenda'] }] },
+  outlook: { name: 'Outlook.com', outlook: true, start: 'https://outlook.live.com/calendar/0/view/week', tries: [personal, work] },
+  office: { name: 'Outlook (work or school)', outlook: true, start: 'https://outlook.office.com/calendar/view/week', tries: [work, personal] },
 }
 
 // Browsers Buddy can read with: Chrome, Edge, and others built on the same engine.
@@ -133,10 +140,15 @@ async function readNow(site, from) {
   const browser = await find()
   if (!browser) throw new Error('Buddy has no browser to use on this computer')
   if (open || running(browser)) throw new Error('Buddy’s browser window is open. Close it and I’ll carry on')
-  const { name, pages, home } = SITES[site]
+  const { name, tries } = SITES[site]
   reading = true
   let answer
-  try { answer = await ask(browser, pages(from), home) } finally { reading = false }
+  try {
+    for (const { pages, home } of tries) {
+      answer = await ask(browser, pages(from), home)
+      if (!answer.signedOut) break
+    }
+  } finally { reading = false }
   if (answer.signedOut) throw Object.assign(new Error(`You’re not signed in to ${name} in Buddy’s browser`), { code: 'signed-out' })
   if (answer.error === 'in-use') throw new Error('Buddy’s browser window is open. Close it and I’ll carry on')
   if (answer.error) throw new Error(`I couldn’t open ${name}: ${answer.error}`)
@@ -158,6 +170,12 @@ async function ask(browser, pages, home) {
   if (child.exitCode === null) await Promise.race([new Promise(r => child.on('exit', r)), sleep(5000)])
   if (child.exitCode === null) child.kill()
   return answer
+}
+
+/** Whether Buddy's browser has been used before, so may still be signed in. */
+export async function usedBefore() {
+  const browser = await find()
+  return Boolean(browser && existsSync(path.join(profileFor(browser), 'Default')) && !await windowOpen())
 }
 
 /** Sign out of everything and forget it: the whole profile goes. */

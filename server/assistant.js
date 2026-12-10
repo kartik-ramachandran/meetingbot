@@ -138,7 +138,7 @@ export async function handleAssistant(req, res, user) {
   const found = lastFound.get(userKey)
   const beat = await heartbeat.view(user).catch(() => null)
   const beatItems = beat?.inbox?.slice(0, 10) || []
-  const calendar = await pa.brief(user).catch(() => null)
+  const calendar = pa.aboutCalendar(heard) ? await pa.brief(user).catch(() => null) : null
   const files = (Array.isArray(body.files) ? body.files : []).slice(0, 10)
     .map((f, i) => `${i + 1}. ${String(f.name || '').slice(0, 120)} — in ${String(f.folder || '').slice(0, 120)}, changed ${String(f.modified || '').slice(0, 10)}`)
   const prompt = [
@@ -148,7 +148,7 @@ export async function handleAssistant(req, res, user) {
     beat ? (beatItems.length
       ? `Heartbeat (last checked ${beat.lastRun || 'never'}), what needs them, numbered:\n${beatItems.map((i, n) => `${n + 1}. [${i.priority}] ${i.title}: ${i.detail} Next step: ${i.nextStep} (from ${i.source})`).join('\n')}`
       : `Heartbeat ${beat.enabled ? `is on and found nothing waiting on them (last checked ${beat.lastRun || 'never'})` : 'is off: nothing has been checked'}.`) : '',
-    calendar ? `Their calendar:\n${calendar.text}` : 'No calendar is connected. They can connect one on the My day page.',
+    calendar ? `Their calendar:\n${calendar.text}` : pa.connected(user) ? '' : 'No calendar is connected. They can connect one on the My day page.',
     files.length ? `The files you found on their computer, numbered:\n${files.join('\n')}` : '',
     found ? `The last things you found on the web, numbered:\n${found.map((f, i) => `${i + 1}. ${f.title}${f.source ? ` (${f.source})` : ''} — ${f.link}`).join('\n')}` : '',
     history ? `Conversation so far:\n${history}` : '',

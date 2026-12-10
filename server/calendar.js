@@ -2,7 +2,8 @@
 //
 //   browser someone signs in once, in Buddy's own browser (browser.js), and the
 //           calendar's page is read in the background; the AI picks out the
-//           events from its words.
+//           events from its words. Outlook says each one in full and in a set
+//           way, so that is read here, without the AI.
 //   link    a calendar's private address (iCalendar, .ics), which Google,
 //           Outlook and iCloud all offer. No sign-in, no AI: Buddy fetches it
 //           and works out the repeats.
@@ -202,6 +203,58 @@ export async function eventsFromPages(pages, from, to, { think, now = new Date()
   const answer = await think(FROM_PAGE, `Today is ${now.toDateString()}. List the events from ${from.toDateString()} until ${to.toDateString()}.\n\nThe page:\n${words}`)
   if (!answer) throw new Error('no AI service is set up to read it with')
   return eventsFromAnswer(answer.text, from, to)
+}
+
+// --- Outlook's own words for an event --------------------------------------------
+//
+//   Review, 10:00 to 11:00, Monday, December 14, 2026, Room 4, By Sam Lee, Busy, Recurring event
+//   Leave, all day event, Monday, December 14, 2026, Free
+
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
+const DATE = String.raw`(?:\p{L}+day,? )?(?:(?<mon>\p{L}+) (?<day>\d{1,2})|(?<day2>\d{1,2}) (?<mon2>\p{L}+)),? (?<year>20\d{2})`
+const TIME = String.raw`\d{1,2}[:.]\d{2}(?: ?[ap]\.?m\.?)?`
+const TIMED = new RegExp(String.raw`^(?<title>.+?),? (?<from>${TIME}) (?:to|–|-) (?<to>${TIME}), ${DATE}(?<rest>(?:,.*)?)$`, 'iu')
+const ALL_DAY = new RegExp(String.raw`^(?<title>.+?), all day event, ${DATE}(?: to .*?20\d{2})?(?<rest>(?:,.*)?)$`, 'iu')
+
+const dateOf = g => { const m = MONTHS.indexOf((g.mon || g.mon2 || '').toLowerCase()); return m === -1 ? null : new Date(Number(g.year), m, Number(g.day || g.day2)) }
+const timeOn = (day, text) => {
+  const [, h, m, half] = /(\d{1,2})[:.](\d{2})(?: ?([ap]))?/i.exec(text)
+  const hour = half ? (Number(h) % 12) + (half.toLowerCase() === 'p' ? 12 : 0) : Number(h)
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, Number(m))
+}
+
+/** The event one of Outlook's labels describes, or null. `owner` is whose calendar it is. */
+export function outlookEvent(label, owner = '') {
+  const timed = TIMED.exec(label), g = (timed || ALL_DAY.exec(label))?.groups
+  const day = g && dateOf(g)
+  if (!day) return null
+  const s = timed ? timeOn(day, g.from) : day
+  let f = timed ? timeOn(day, g.to) : new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
+  if (f <= s) f = new Date(f.getFullYear(), f.getMonth(), f.getDate() + 1, f.getHours(), f.getMinutes())     // past midnight
+  const rest = g.rest.split(', ').map(x => x.replace(/^,\s*/, '').trim()).filter(Boolean)
+  const by = rest.find(x => /^By /.test(x))?.slice(3) || ''
+  const state = rest.find(x => /^(busy|tentative|free|away|out of office|working elsewhere)$/i.test(x))?.toLowerCase() || 'busy'
+  const where = rest.filter(x => !/^By /.test(x) && !/^(busy|tentative|free|away|out of office|working elsewhere|recurring event|exception to recurring event|private|canceled|cancelled)$/i.test(x)).join(', ')
+  const mine = !by || by.toLowerCase() === owner.toLowerCase()
+  if (/^cancell?ed:/i.test(g.title)) return null
+  return { id: `${g.title}|${s.toISOString()}`.slice(0, 160), title: clip(g.title, 140), start: s.toISOString(), end: f.toISOString(), allDay: !timed,
+    busy: !['free', 'working elsewhere'].includes(state), reply: mine ? 'accepted' : state === 'tentative' ? 'tentative' : 'accepted', mine,
+    organiser: by ? { name: clip(by, 60), email: null } : null,
+    // It says who called it, but not who else is coming: at least that person.
+    people: by ? 1 : 0, names: by && !mine ? [clip(by, 60)] : [], recurring: rest.some(x => /recurring/i.test(x)), where: clip(where, 120) || null, link: meetingLink(where), url: null, calendar: 'Outlook' }
+}
+
+/** The events on Outlook's calendar pages. Read here: nothing is sent to the AI. */
+export function eventsFromOutlook(pages, from, to) {
+  const out = new Map()
+  for (const { text } of pages) {
+    const owner = /^Title: Calendar [-–] (.+?) [-–] Outlook/m.exec(text)?.[1] || ''
+    for (const line of text.split('\n')) {
+      const e = line.length < 600 ? outlookEvent(line.trim(), owner) : null
+      if (e && Date.parse(e.end) > from.getTime() && Date.parse(e.start) < to.getTime()) out.set(`${e.title}|${e.start}|${e.end}`, e)
+    }
+  }
+  return [...out.values()].slice(0, MAX_EVENTS)
 }
 
 async function runCli(prompt) {

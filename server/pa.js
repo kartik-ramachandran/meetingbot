@@ -15,8 +15,8 @@ import { randomBytes, createHash } from 'node:crypto'
 import * as store from './store.js'
 import { HOSTED } from './config.js'
 import { seal, open } from './secrets.js'
-import { readLink, readClaude, eventsFromPages, calendarAddress } from './calendar.js'
-import { SITES, browserName, signIn, readSite, forget, windowOpen } from './browser.js'
+import { readLink, readClaude, eventsFromPages, eventsFromOutlook, calendarAddress } from './calendar.js'
+import { SITES, browserName, signIn, readSite, forget, windowOpen, usedBefore } from './browser.js'
 import { ask } from './summarise.js'
 import { claudeCliAvailable } from './providers.js'
 import { suggest, dayPlan, freeTimes, clock, HOURS } from './planner.js'
@@ -46,6 +46,7 @@ const readers = {
   claude: (s, from, to) => readClaude(from, to),
   browser: async (s, from, to) => {
     const pages = await readSite(s.site, from)
+    if (SITES[s.site].outlook) return { events: eventsFromOutlook(pages, from, to) }
     // The same page as last time needs no thinking about.
     const print = createHash('sha1').update(from.toDateString() + pages.map(p => p.text).join()).digest('hex')
     const last = seen.get(s.id)
@@ -124,7 +125,7 @@ export async function view(user, { now = Date.now() } = {}) {
     reading: me.sources.some(s => seen.get(s.id)?.busy),
     hours: me.hours,
     suggestions,
-    days: Array.from({ length: 5 }, (_, i) => dayPlan(events, new Date(today.getFullYear(), today.getMonth(), today.getDate() + i), now)),
+    days: Array.from({ length: 7 }, (_, i) => dayPlan(events, new Date(today.getFullYear(), today.getMonth(), today.getDate() + i), now)),
   }
 }
 
@@ -170,11 +171,15 @@ async function openBrowser(user, site) {
   ;(async () => {
     const was = me.sources.find(s => s.kind === 'browser' && s.site === site)
     const source = was || { id: randomBytes(4).toString('hex'), kind: 'browser', site, name: SITES[site].name, named: true }
+    const read = async () => { signingIn.set(key, { site, state: 'reading' }); await readSource(source, user); return seen.get(source.id) }
     try {
-      await signIn(site)
-      signingIn.set(key, { site, state: 'reading' })
-      await readSource(source, user)
-      const result = seen.get(source.id)
+      // Signed in already, from another time? Then there is nothing to open.
+      let result = await usedBefore() ? await read() : null
+      if (!result || result.error) {
+        signingIn.set(key, { site, state: 'open' })
+        await signIn(site)
+        result = await read()
+      }
       if (result?.error) throw new Error(result.error)
       if (!was) { me.sources.push(source); save() }
       signingIn.delete(key)
@@ -184,6 +189,9 @@ async function openBrowser(user, site) {
     }
   })()
 }
+
+/** Whether any calendar is connected. */
+export const connected = user => mine(user).sources.length > 0
 
 export async function removeCalendar(user, id) {
   const me = mine(user)
@@ -216,6 +224,9 @@ export function closeSuggestion(user, id, status) {
   for (const [key, c] of Object.entries(me.closed)) if (Date.now() - Date.parse(c.at) > 30 * 86_400_000) delete me.closed[key]
   save()
 }
+
+/** Whether something said to Buddy could be about the calendar: if not, there is no need to send it along. */
+export const aboutCalendar = text => /\b(calendar|diary|schedule|agenda|meetings?|clash(es)?|conflicts?|appointments?|free|busy|available|day|week|today|tomorrow|tonight|morning|afternoon|evening|(mon|tues|wednes|thurs|fri|satur|sun)days?|next|when|move|shuffle|reschedule|book|slot|lunch|break|focus|join|send|it|that|one|number|done|dismiss)\b/i.test(text)
 
 /**
  * The calendar in words, for answering "what's my day like?". Null when no

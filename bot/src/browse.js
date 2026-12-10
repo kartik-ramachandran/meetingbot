@@ -23,7 +23,7 @@ export function pageWords() {
     const text = el.hasAttribute('data-eventid') || el.hasAttribute('data-eventchip') ? tidy(el.textContent) : ''
     for (const t of [label, text]) if (t.length > 12 && t.length < 600 && /\d/.test(t)) lines.add(t)
   }
-  return `Details of what is on the page:\n${[...lines].slice(0, 300).join('\n')}\n\nThe page as it reads:\n${String(document.body?.innerText || '').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n')}`.slice(0, 40_000)
+  return `Title: ${tidy(document.title).slice(0, 120)}\nDetails of what is on the page:\n${[...lines].slice(0, 300).join('\n')}\n\nThe page as it reads:\n${String(document.body?.innerText || '').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n')}`.slice(0, 40_000)
 }
 
 /** Whether this address is one of the site's own, rather than somewhere to sign in. */
