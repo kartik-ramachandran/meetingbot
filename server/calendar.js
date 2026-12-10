@@ -15,11 +15,9 @@
 // Everything in an event was typed by whoever sent the invitation: it is only
 // ever shown, or given to the AI as information.
 
-import { spawn } from 'node:child_process'
-import { tmpdir } from 'node:os'
 import ICAL from 'ical.js'
 import { publicUrl } from './web.js'
-import { claudeCli } from './providers.js'
+import { useClaude, claudeArgs } from './claude.js'
 
 const MAX_BYTES = 15 * 1024 * 1024
 const MAX_EVENTS = 400
@@ -146,14 +144,9 @@ export async function readLink(address, from, to, options) {
 const TOOLS = 'mcp__claude_ai_Google_Calendar__'
 const MAY = ['list_calendars', 'list_events', 'get_event'].map(t => TOOLS + t)
 const MAY_NOT = ['create_event', 'update_event', 'delete_event', 'respond_to_event', 'create_calendar', 'update_calendar', 'delete_calendar'].map(t => TOOLS + t)
-const CLI_TIMEOUT_MS = 150_000
-
 /** What the CLI is asked to do, as arguments: read the calendar and nothing else. */
-export const cliArgs = () => ['--print', '--model', process.env.CALENDAR_CLI_MODEL || 'sonnet', '--output-format', 'stream-json', '--verbose',
-  '--restricted', '--tools', '', '--permission-prompts', 'none', '--no-session-persistence',
-  '--allowedTools', MAY.join(','), '--disallowedTools', MAY_NOT.join(',')]
-
-const signIn = () => Object.assign(new Error('Claude isn’t connected to your Google Calendar yet. Connect it at claude.ai → Settings → Connectors, then try again.'), { code: 'sign-in' })
+export const cliArgs = () => claudeArgs({ allow: MAY, deny: MAY_NOT })
+const runCli = async prompt => (await useClaude(prompt, { connection: 'Google Calendar', allow: MAY, deny: MAY_NOT })).text
 
 /** The events in what the CLI answered, made safe. Throws if there is no list in it. */
 export function eventsFromAnswer(text, from, to) {
@@ -272,37 +265,4 @@ export function eventsFromOutlook(pages, from, to, items = []) {
     }
   }
   return [...out.values()].slice(0, MAX_EVENTS)
-}
-
-async function runCli(prompt) {
-  const { available, shell } = await claudeCli()
-  if (!available) throw new Error('the Claude CLI isn’t installed on this computer')
-  // An empty list of tools has to survive a shell, where there is one.
-  const args = cliArgs().map(a => (shell && a === '' ? '""' : a))
-  return new Promise((resolve, reject) => {
-    // Somewhere with nothing in it to find, so it cannot pick up a project.
-    const child = spawn('claude', args, { stdio: ['pipe', 'pipe', 'pipe'], shell, cwd: tmpdir(), windowsHide: true })
-    let buffer = '', errors = '', settled = false
-    const finish = (error, value) => { if (settled) return; settled = true; clearTimeout(timer); child.kill(); error ? reject(error) : resolve(value) }
-    const timer = setTimeout(() => finish(new Error('Claude took too long to read the calendar')), CLI_TIMEOUT_MS)
-    child.stderr.on('data', d => { errors += d })
-    child.stdout.on('data', d => {
-      buffer += d
-      for (let i = buffer.indexOf('\n'); i !== -1; i = buffer.indexOf('\n')) {
-        let m = null
-        try { m = JSON.parse(buffer.slice(0, i)) } catch { /* not a message */ }
-        buffer = buffer.slice(i + 1)
-        // It says at once whether the calendar is connected: if not, stop before it costs anything.
-        if (m?.type === 'system' && m.subtype === 'init') {
-          const calendar = (m.mcp_servers || []).find(s => s.name === 'claude.ai Google Calendar')
-          if (!calendar || !['connected', 'pending'].includes(calendar.status)) finish(signIn())
-        }
-        if (m?.type === 'result') finish(m.is_error ? new Error(clip(m.result, 200) || 'Claude couldn’t read the calendar') : null, m.result || '')
-      }
-    })
-    child.on('error', e => finish(new Error(`could not run Claude: ${e.message}`)))
-    child.on('close', code => finish(new Error(`Claude stopped (${code}): ${clip(errors, 200)}`)))
-    child.stdin.on('error', () => { /* it may already have been stopped */ })
-    child.stdin.end(prompt)
-  })
 }

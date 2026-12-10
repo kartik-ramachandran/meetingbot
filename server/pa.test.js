@@ -128,3 +128,15 @@ test('removing the last one signs out of it, and nothing read is kept on disk', 
   assert.equal(forgotten, 1); assert.equal((await pa.view(me)).calendars.length, 0)
   await assert.rejects(pa.addCalendar(me, { kind: 'browser', site: 'nonsense' }), /Choose which/)
 })
+
+test('the morning brief is numbers and times, never what a meeting is about', async () => {
+  const none = await pa.morning({ id: 'someone-else' })
+  assert.deepEqual(none, { text: '', ready: false }, 'nothing to say with nothing connected')
+  assert.deepEqual(await pa.morning({ id: 'someone-else' }, { reply: 2, waiting: 1, todo: 0 }), { text: '2 emails need a reply and 1 thread has gone quiet.', ready: true })
+  await pa.addCalendar(me, { kind: 'browser', site: 'google' })
+  closeWindow()
+  await settle(x => x.calendars.length === 1 && events(x).length > 0)
+  const said = await pa.morning(me)
+  assert.equal(said.ready, true); assert.match(said.text, /today/)
+  assert.ok(!/Review|Priya|https?:/.test(said.text))
+})

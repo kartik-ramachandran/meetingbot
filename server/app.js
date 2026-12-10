@@ -45,6 +45,7 @@ import * as auth from './auth.js'
 import { handleAssistant, handleLook, handleRead } from './assistant.js'
 import * as heartbeat from './heartbeat.js'
 import * as pa from './pa.js'
+import * as inbox from './inbox.js'
 import { importChat, readImportedChat, removeChat } from './teamschat.js'
 import { LIVE_WORK_HERE, BLOB } from './config.js'
 
@@ -633,6 +634,24 @@ export async function handleApp(req, res, { port }) {
     const body = await readJson(req)
     return send(res, 200, heartbeat.updateItem(user, heartbeatItem[1], { status: body.status, announced: body.announced }))
   }
+
+  // Email: what needs an answer, and a reply to look over (inbox.js). It never sends.
+  if (pathname === '/api/app/mail' && req.method === 'GET') return send(res, 200, await inbox.view(user))
+  if (pathname === '/api/app/mail' && req.method === 'POST') {
+    await inbox.turn(user, (await readJson(req)).on === true)
+    return send(res, 200, await inbox.view(user))
+  }
+  if (pathname === '/api/app/mail/look' && req.method === 'POST') {
+    inbox.look(user)
+    return send(res, 202, await inbox.view(user))
+  }
+  const mailItem = /^\/api\/app\/mail\/([\w-]{6,60})\/(draft|close)$/.exec(pathname)
+  if (mailItem && req.method === 'POST') {
+    if (mailItem[2] === 'close') { inbox.close(user, mailItem[1]); return send(res, 200, await inbox.view(user)) }
+    return send(res, 201, await inbox.draft(user, mailItem[1], (await readJson(req)).body))
+  }
+  // The day in a few words, for the top of My day and for the robot to say.
+  if (pathname === '/api/app/brief' && req.method === 'GET') return send(res, 200, await pa.morning(user, inbox.tally(user)))
 
   // My day: the calendar, and what could move (pa.js). Nothing here changes a calendar.
   if (pathname === '/api/app/day' && req.method === 'GET') return send(res, 200, await pa.view(user))

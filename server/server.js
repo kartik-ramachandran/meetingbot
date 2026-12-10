@@ -23,6 +23,7 @@ import { send } from './respond.js'
 import { startTeamsBot } from './teams-bot.js'
 import { startHeartbeat } from './heartbeat.js'
 import { startDay } from './pa.js'
+import { startInbox } from './inbox.js'
 import { checkHosted, LIVE_WORK_HERE, STORE, LAUNCHER, BLOB, AUTH, PUBLIC_URL } from './config.js'
 
 const PORT = Number(process.env.PORT || 8080)
@@ -79,3 +80,4 @@ startHeartbeat()
 
 // My day: connected calendars are kept read, ready for a question.
 startDay()
+startInbox()

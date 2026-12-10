@@ -84,7 +84,8 @@ test('a page of Outlook: each event once, only the days asked for', () => {
 
 test('the CLI may only read the calendar', () => {
   const args = cliArgs()
-  assert.equal(args[args.indexOf('--tools') + 1], '', 'no tools of its own')
+  assert.ok(args.includes('--restricted')); assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk')
+  for (const own of ['Bash', 'Read', 'Write', 'WebFetch', 'WebSearch']) assert.ok(args[args.indexOf('--disallowedTools') + 1].split(',').includes(own), own)
   assert.equal(args[args.indexOf('--permission-prompts') + 1], 'none')
   const may = args[args.indexOf('--allowedTools') + 1].split(',')
   assert.ok(may.every(t => /^mcp__claude_ai_Google_Calendar__(list|get)_/.test(t)))

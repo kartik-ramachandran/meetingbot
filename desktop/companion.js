@@ -36,6 +36,18 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
     return item ? { key: `heartbeat:${item.id}`, kind: 'heartbeat', heartbeatId: item.id, title: 'Heads up', text: [item.title, item.nextStep].filter(Boolean).join('. '), speak: true } : null
   }
 
+  /** Weekday mornings, once: what the day holds, in numbers and times (the server's /api/app/brief). */
+  let briefChecked = 0
+  async function morningBrief(now = new Date()) {
+    const today = now.toDateString()
+    if (state.briefed === today || [0, 6].includes(now.getDay()) || now.getHours() < 8 || now.getHours() >= 11 || Date.now() - briefChecked < 5 * 60_000) return null
+    briefChecked = Date.now()
+    try {
+      const brief = await request('api/app/brief')
+      return brief.ready ? { key: 'brief', demo: true, kind: 'demo', title: 'Good morning', text: brief.text, speak: true } : null
+    } catch { return null }
+  }
+
   /** After "check my stuff": wait for the check (a few minutes at most), then say what it found. */
   async function reportHeartbeat() {
     for (let i = 0; i < 20; i++) {
@@ -120,6 +132,7 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
       }
       return
     }
+    if (reminder.key === 'brief') { hide(); if (action === 'open') openPage('#/day'); return }
     acting = true
     try {
       if (['join', 'open'].includes(action) && reminder.id) {
@@ -162,9 +175,11 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
         // never interrupt a meeting the notetaker is in.
         const inMeeting = (records || []).some(m => ['joining', 'recording'].includes(m.status))
         if (records && inMeeting !== inMeetingNow) { inMeetingNow = inMeeting; tellHandsFree() }
-        const urgent = next || inMeeting ? null : await heartbeatAlert()
-        const care = next || urgent ? null : wellbeingCandidate(state, { inMeeting, idleSeconds })
+        const brief = next || inMeeting ? null : await morningBrief()
+        const urgent = next || brief || inMeeting ? null : await heartbeatAlert()
+        const care = next || brief || urgent ? null : wellbeingCandidate(state, { inMeeting, idleSeconds })
         if (next) show(next)
+        else if (brief) { show(brief); if (current === brief) { state.briefed = new Date().toDateString(); save() } }
         else if (urgent) show(urgent)
         else if (care) { show(care); if (current === care) { wellbeingShown(state); save() } }
         else if (!state.introduced && records) show(greeting)

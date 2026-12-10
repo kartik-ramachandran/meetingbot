@@ -204,6 +204,28 @@ Teams, Meet or Zoom link get a **Send Buddy** button.
   working days go to the AI that answers. Events are kept in memory only; a private
   link is kept in `pa.json`, encrypted when `DATA_KEY` is set.
 
+### Email, and the morning brief
+
+Like Claude Duet, inside Buddy. On **My day**, press **Read my Gmail**. Every
+three hours from 7am to 8pm, Buddy looks at the last week of the inbox and
+lists what needs you: people waiting for a reply, things you asked that have
+gone quiet, and things to do. It writes each reply, in your style, for you to
+look over and change.
+
+- **It never sends.** **Save to Gmail drafts** saves the reply, word for word as
+  shown, to the people shown. You send it from Gmail. Reading is limited to
+  searching and opening threads, and saving to making a draft: the Claude CLI
+  is run with every other tool refused (`server/claude.js`).
+- **Needs:** the Claude CLI signed in, with Gmail connected at claude.ai →
+  Settings → Connectors. It is off until switched on, and Windows app only.
+- **Asking:** "what's in my inbox?", "who's waiting on me?", "check my email".
+- **The morning brief:** on weekdays from 8am, once, the robot says how many
+  meetings you have, when the first is, whether any clash, and how many emails
+  need you. Numbers and times only. It is also at the top of My day.
+- **Where it goes:** the emails it opens go to your own Claude account. Buddy
+  keeps them in memory only; `inbox.json` holds only whether it is on and which
+  threads are dealt with.
+
 ### Heartbeat: what needs you
 
 Like ChatGPT's "dots": Buddy checks your work in the background and keeps a

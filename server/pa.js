@@ -248,6 +248,36 @@ export const askedToJoin = text => /\b(join|send|go|going|attend|sit in|record|t
 /** Whether something said to Buddy could be about the calendar: if not, there is no need to send it along. */
 export const aboutCalendar = text => askedToJoin(text) || /\b(calendar|diary|schedule|agenda|meetings?|clash(es)?|conflicts?|appointments?|free|busy|available|day|week|today|tomorrow|tonight|morning|afternoon|evening|(mon|tues|wednes|thurs|fri|satur|sun)days?|next|when|move|shuffle|reschedule|book|slot|lunch|break|focus|join|send|it|that|one|number|done|dismiss)\b/i.test(text)
 
+const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`
+
+/**
+ * The day in a few words: { text, ready }. Numbers and times only, so it can
+ * be said out loud in an open office, and needs no AI.
+ */
+export async function morning(user, mail = { reply: 0, waiting: 0, todo: 0 }, { now = Date.now() } = {}) {
+  const me = mine(user), events = eventsOf(user)
+  const read = me.sources.length > 0 && me.sources.some(s => seen.get(s.id)?.at)
+  const said = []
+  if (read) {
+    const left = dayPlan(events, new Date(now), now).events.filter(e => !e.allDay && e.busy !== false && e.reply !== 'declined' && Date.parse(e.end) > now)
+    const next = left.find(e => Date.parse(e.start) > now)
+    const started = left.length && Date.parse(left[0].start) <= now
+    const clashes = suggest(events, { now, hours: me.hours, limit: 20 }).filter(s => s.kind === 'clash' && !me.closed[s.id] && new Date(s.event.start).toDateString() === new Date(now).toDateString()).length
+    const gaps = freeTimes(events, new Date(now), { now, hours: me.hours })
+    if (!left.length) said.push('Nothing left in your calendar today.')
+    else {
+      const partWay = started || new Date(now).getHours() >= 11
+      said.push(`You have ${many(left.length, 'meeting')} ${partWay ? 'left ' : ''}today${next ? `, ${partWay ? 'the next' : 'the first'} at ${clock(Date.parse(next.start))}` : ''}.`)
+      if (clashes) said.push(`${clashes === 1 ? 'Two of them clash' : `${clashes} clash`}.`)
+      const best = gaps.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))[0]
+      if (best) said.push(`Your longest gap is ${clock(best[0])} to ${clock(best[1])}.`)
+    }
+  }
+  const todo = [mail.reply && `${many(mail.reply, 'email needs', 'emails need')} a reply`, mail.waiting && `${many(mail.waiting, 'thread has', 'threads have')} gone quiet`, mail.todo && `${many(mail.todo, 'other thing')} to do`].filter(Boolean)
+  if (todo.length) said.push(`${todo.join(', ').replace(/, ([^,]*)$/, ' and $1')}.`)
+  return { text: said.join(' '), ready: read || todo.length > 0 }
+}
+
 /**
  * The calendar in words, for answering "what's my day like?". Null when no
  * calendar is connected. Waits a few seconds at most for one to be read.

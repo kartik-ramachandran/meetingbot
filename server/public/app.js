@@ -1389,18 +1389,75 @@ function weekCalendar(day) {
     h('p', { class: 'week-key hint' }, h('span', { class: 'k' }, 'Meeting'), h('span', { class: 'k clash' }, 'Clash'), h('span', { class: 'k maybe' }, 'Not confirmed'), day.suggestions.some(s => s.move || s.hold) && h('span', { class: 'k idea' }, 'Where I’d move it')))
 }
 
+// Replies being looked over, as changed here: kept while the page is drawn again.
+const replies = new Map()
+const replyOpen = new Set()
+const MAIL = { reply: ['Needs a reply', 'wait'], waiting: ['Gone quiet', ''], todo: ['To do', ''] }
+
+/** Email: what needs an answer, with one ready to look over. Buddy never sends it. */
+function mailCard(mail, { act, again }) {
+  if (!mail?.can) return null
+  const post = (path, body) => act(path, { method: 'POST', body: JSON.stringify(body || {}) })
+  if (!mail.on) {
+    return h('section', { class: 'card' }, h('h2', {}, icon('chats'), 'Email'),
+      h('p', {}, 'Buddy can look through your Gmail every few hours, tell you what needs an answer, remind you about threads that have gone quiet, and write replies for you to look over.'),
+      h('p', { class: 'hint' }, 'It reads with your own Claude account, so the emails it opens go to Claude. It can only read and save drafts: it never sends, deletes or changes anything. Gmail has to be connected at claude.ai → Settings → Connectors.'),
+      h('button', { class: 'primary small', type: 'button', onclick: () => post('/api/app/mail', { on: true }) }, 'Read my Gmail'))
+  }
+  const item = i => {
+    const [label, tone] = MAIL[i.kind]
+    const text = h('textarea', { rows: Math.min(14, Math.max(4, i.draft.split('\n').length + 1)), 'aria-label': `Reply to ${i.from}` })
+    text.value = replies.get(i.id) ?? i.draft
+    text.addEventListener('input', () => replies.set(i.id, text.value))
+    const keep = h('button', { class: 'primary small', type: 'button' }, icon('done'), 'Save to Gmail drafts')
+    keep.addEventListener('click', async () => {
+      keep.disabled = true; keep.textContent = 'Saving…'
+      try {
+        const { url } = await api(`/api/app/mail/${i.id}/draft`, { method: 'POST', body: JSON.stringify({ body: text.value }) })
+        replies.delete(i.id); toast('In your Gmail drafts. Open Gmail to send it.')
+        if (/^https:\/\/mail\.google\.com\//.test(url)) window.open(url, '_blank', 'noopener')
+        again()
+      } catch (e) { toast(e.message); keep.disabled = false; keep.textContent = 'Save to Gmail drafts' }
+    })
+    const copy = h('button', { class: 'secondary small', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(text.value); toast('Copied') } catch { toast('Couldn’t copy — select the text instead') } } }, 'Copy')
+    return h('li', { class: `heartbeat-item ${i.urgent ? 'P0' : i.kind === 'reply' ? 'P1' : 'P2'}` },
+      h('div', { class: 'heartbeat-item-head' }, h('span', { class: `pill ${i.urgent ? 'bad' : tone}` }, i.urgent ? `${label} today` : label), h('strong', {}, i.subject)),
+      h('p', {}, i.why),
+      h('p', { class: 'hint' }, [i.from, i.when && when(i.when)].filter(Boolean).join(' · ')),
+      i.draft && h('details', { class: 'mail-reply', open: replyOpen.has(i.id), ontoggle: e => replyOpen[e.currentTarget.open ? 'add' : 'delete'](i.id) }, h('summary', {}, i.kind === 'waiting' ? 'A nudge, ready to look over' : 'A reply, ready to look over'),
+        h('p', { class: 'hint' }, 'To: ', h('strong', {}, i.to.join(', '))), text,
+        h('div', { class: 'heartbeat-item-actions' }, keep, copy),
+        h('p', { class: 'hint' }, 'It’s saved as a draft. Nothing goes until you send it from Gmail.')),
+      h('div', { class: 'heartbeat-item-actions' },
+        i.url && h('a', { class: 'btn secondary small', href: i.url, target: '_blank', rel: 'noopener' }, 'Open in Gmail'),
+        h('button', { class: 'secondary small', type: 'button', onclick: () => post(`/api/app/mail/${i.id}/close`) }, 'Done'),
+        h('button', { class: 'secondary small', type: 'button', onclick: () => post(`/api/app/mail/${i.id}/close`) }, 'Not needed')))
+  }
+  return h('section', { class: 'card' }, h('h2', {}, icon('chats'), 'Email', mail.items.length > 0 && h('span', { class: 'day-load' }, `${mail.items.length} need${mail.items.length === 1 ? 's' : ''} you`)),
+    mail.error && h('p', { class: 'alert bad', role: 'alert' }, mail.error),
+    mail.items.length ? h('ul', { class: 'heartbeat-list' }, mail.items.map(item)) : h('p', { class: 'muted' }, mail.looking ? 'Reading your email. This takes a minute or two…' : mail.at ? 'Nothing needs you.' : mail.error ? '' : 'Not read yet.'),
+    h('div', { class: 'heartbeat-actions' },
+      h('button', { class: 'secondary small', type: 'button', disabled: mail.looking, onclick: () => post('/api/app/mail/look') }, mail.looking ? 'Reading…' : 'Look again'),
+      h('button', { class: 'secondary small', type: 'button', onclick: () => { if (confirm('Stop reading your Gmail?')) post('/api/app/mail', { on: false }) } }, 'Turn off'),
+      h('span', { class: 'hint' }, mail.at ? `Read ${when(mail.at).replace('Today, ', 'at ')}${mail.skipped ? `. Looked past ${mail.skipped} that don’t need you` : ''}.` : '')))
+}
+
 let dayShown = null             // the last one drawn, while something on it is changing
 
 async function renderDay(token) {
   let day
-  try { day = await api('/api/app/day') }
+  try {
+    const [calendar, mail, brief] = await Promise.all([api('/api/app/day'), api('/api/app/mail').catch(() => null), api('/api/app/brief').catch(() => null)])
+    day = { ...calendar, mail, brief }
+  }
   catch (e) {
     if (token === renderToken) view.replaceChildren(h('div', { class: 'card' }, h('p', {}, e.message)))
     return
   }
   if (token !== renderToken) return
   // Nothing new: leave the page as it is, so what is being typed or read stays put.
-  if (dayShown === JSON.stringify(day)) { pollTimer = setTimeout(() => { if (token === renderToken) renderDay(token) }, 2500); return }
+  // Nor is a reply pulled away from under someone typing in it.
+  if (dayShown === JSON.stringify(day) || view.querySelector('.mail-reply textarea:focus')) { pollTimer = setTimeout(() => { if (token === renderToken) renderDay(token) }, 2500); return }
   drawDay(day, token)
 }
 
@@ -1408,7 +1465,7 @@ function drawDay(day, token) {
   dayShown = null
   const again = () => { if (token === renderToken) renderDay(token) }
   const act = async (path, options) => {
-    try { const next = await api(path, options); if (token === renderToken) drawDay(next, token) }
+    try { await api(path, options); dayShown = null; again() }
     catch (e) { toast(e.message) }
   }
   const clock = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
@@ -1444,7 +1501,7 @@ function drawDay(day, token) {
   }
   const event = e => {
     const over = Date.parse(e.end) < Date.now()
-    const button = e.canJoin && h('button', { class: 'secondary small', type: 'button' }, icon('robot'), 'Send Buddy')
+    const button = e.canJoin ? h('button', { class: 'secondary small', type: 'button' }, icon('robot'), 'Send Buddy') : null
     button?.addEventListener('click', () => send(e, button))
     return h('li', { class: `day-event${e.clash ? ' clash' : ''}${over ? ' over' : ''}${e.busy === false || e.reply === 'declined' ? ' free' : ''}` },
       h('span', { class: 'day-time' }, e.allDay ? 'All day' : span(e.start, e.end)),
@@ -1458,7 +1515,7 @@ function drawDay(day, token) {
   const connect = async (body, button) => {
     const label = button.textContent
     button.disabled = true; button.textContent = 'Reading it…'
-    try { const next = await api('/api/app/day/calendars', { method: 'POST', body: JSON.stringify(body) }); toast('Connected.'); if (token === renderToken) drawDay(next, token) }
+    try { await api('/api/app/day/calendars', { method: 'POST', body: JSON.stringify(body) }); toast('Connected.'); again() }
     catch (e) { problem.textContent = e.message; problem.hidden = false; button.disabled = false; button.textContent = label }
   }
   const problem = h('p', { class: 'alert bad', hidden: true, role: 'alert' })
@@ -1497,12 +1554,14 @@ function drawDay(day, token) {
 
   // Open before? It stays open when the page is drawn again.
   const moreOpen = Boolean(view.querySelector('.day-more')?.open)
-  const sections = [h('h1', {}, 'My day')]
+  const sections = [h('h1', {}, 'My day'), day.brief?.ready && h('p', { class: 'day-brief' }, icon('robot'), h('span', {}, day.brief.text))].filter(Boolean)
+  const email = mailCard(day.mail, { act, again })
   if (!day.calendars.length) {
     sections.push(h('section', { class: 'card' },
       h('h2', {}, icon('scheduled'), 'Connect your calendar'),
       h('p', {}, 'Buddy looks at the week ahead and tells you what clashes, where you have no break, and what could move and to when. It writes the message for you to send.'),
       h('p', { class: 'hint' }, 'It only reads. It never moves, accepts, declines or sends anything.'), adding))
+    if (email) sections.push(email)
   } else {
     const from = h('input', { type: 'time', value: day.hours.start, 'aria-label': 'Start of your working day' })
     const until = h('input', { type: 'time', value: day.hours.end, 'aria-label': 'End of your working day' })
@@ -1518,6 +1577,7 @@ function drawDay(day, token) {
         h('span', { class: 'day-hours' }, 'I work from ', from, ' to ', until)),
       h('details', { class: 'day-more', open: signing.length > 0 || moreOpen }, h('summary', {}, icon('scheduled'), 'Connect another calendar'), adding)))
     if (day.days.some(d => d.events.length)) sections.push(weekCalendar(day))
+    if (email) sections.push(email)
     sections.push(h('section', { class: 'card' }, h('h2', {}, icon('tip'), 'What I’d change'),
       day.suggestions.length ? h('ul', { class: 'heartbeat-list' }, day.suggestions.map(suggestion))
         : h('p', { class: 'muted' }, day.reading && !day.calendars.some(c => c.readAt) ? 'Reading your calendar…' : 'Nothing. Your week looks fine.'),
@@ -1531,7 +1591,7 @@ function drawDay(day, token) {
     }
   }
   view.replaceChildren(...sections)
-  if (day.reading || signing.some(x => x.state !== 'failed')) { dayShown = JSON.stringify(day); pollTimer = setTimeout(again, 2500) }
+  if (day.reading || day.mail?.looking || signing.some(x => x.state !== 'failed')) { dayShown = JSON.stringify(day); pollTimer = setTimeout(again, 2500) }
 }
 
 // ---------------------------------------------------------------------------
@@ -1647,7 +1707,7 @@ async function renderHelp(token) {
   const contents = [
     ['start', 'Getting started'], ['send', 'Sending Buddy'], ['platforms', 'Teams, Meet and Zoom'], ['during', 'During and after the meeting'],
     ...(desktop ? [['talk', 'Talking to Buddy']] : []),
-    ['day', 'My day'], ['heartbeat', 'Heartbeat'],
+    ['day', 'My day'], ['email', 'Email'], ['heartbeat', 'Heartbeat'],
     ['settings', 'Settings'], ['setup', 'What Buddy needs'], ['files', 'Where your files are'], ['trouble', 'When something goes wrong'],
   ]
 
@@ -1758,6 +1818,13 @@ async function renderHelp(token) {
         h('span', {}, h('strong', {}, 'It sees only your calendar. '), 'A new time is free for you, but check that it suits everyone else.'),
         h('span', {}, h('strong', {}, 'Ask it. '), '“What’s my day like?”, “Do I have any clashes?”, “When am I free tomorrow?”, “What should I move?”'),
         h('span', {}, h('strong', {}, 'Where it goes. '), 'The suggestions are worked out on this computer. When you ask Buddy about your day, the next three working days go to the AI that answers you. Outlook’s page is read on this computer; Google’s goes to your AI service to pick out the events. Connecting through Claude reads the calendar with your own Claude account.'))),
+    helpSection('email', 'chats', 'Email: what needs an answer',
+      h('p', {}, 'On ', h('a', { href: '#/day' }, 'My day'), ', press Read my Gmail. Every few hours from 7am to 8pm, Buddy looks at the last week of your inbox and lists what needs you: people waiting for a reply, things you asked that nobody has answered, and things to do. Each reply is written for you, in your style, to look over and change.'),
+      bullets(
+        h('span', {}, h('strong', {}, 'It never sends. '), 'Save to Gmail drafts puts the reply in your drafts, word for word as you see it, to the people it shows. You send it from Gmail.'),
+        h('span', {}, h('strong', {}, 'Ask it. '), '“What’s in my inbox?”, “Who’s waiting on me?”, “Check my email.”'),
+        h('span', {}, h('strong', {}, 'Where it goes. '), 'It reads through the Gmail connection on your own Claude account, so the emails it opens go to Claude. Buddy keeps them in memory only, not on disk.'),
+        h('span', {}, h('strong', {}, 'The morning brief. '), 'On weekday mornings the robot walks over and says how many meetings you have, when the first is, whether any clash, and how many emails need you. Numbers and times only, so it’s fine to hear in an open office.'))),
     helpSection('heartbeat', 'heartbeat', 'Heartbeat: what needs you',
       h('p', {}, 'Heartbeat checks your work in the background, every hour from 7am to 6pm on weekdays, and keeps a list on the ', h('a', { href: '#/heartbeat' }, 'Heartbeat'), ' page: P0 for today, P1 for this week, P2 good to know. Each has where it came from, how sure it is, and one next step. For a P0 the robot walks over.'),
       bullets(
