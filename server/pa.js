@@ -16,7 +16,7 @@ import * as store from './store.js'
 import { HOSTED } from './config.js'
 import { seal, open } from './secrets.js'
 import { readLink, readClaude, eventsFromPages, eventsFromOutlook, calendarAddress } from './calendar.js'
-import { SITES, browserName, signIn, readSite, forget, windowOpen, usedBefore } from './browser.js'
+import { SITES, browserName, signIn, readSite, forget, windowOpen, usedBefore, findLink } from './browser.js'
 import { ask } from './summarise.js'
 import { claudeCliAvailable } from './providers.js'
 import { suggest, dayPlan, freeTimes, clock, HOURS } from './planner.js'
@@ -45,8 +45,8 @@ const readers = {
   link: (s, from, to, user) => readLink(open(s.address), from, to, { me: user.email || null }),
   claude: (s, from, to) => readClaude(from, to),
   browser: async (s, from, to) => {
-    const pages = await readSite(s.site, from)
-    if (SITES[s.site].outlook) return { events: eventsFromOutlook(pages, from, to) }
+    const { pages, items } = await readSite(s.site, from)
+    if (SITES[s.site].outlook) return { events: eventsFromOutlook(pages, from, to, items).map(e => ({ ...e, site: s.site })) }
     // The same page as last time needs no thinking about.
     const print = createHash('sha1').update(from.toDateString() + pages.map(p => p.text).join()).digest('hex')
     const last = seen.get(s.id)
@@ -104,10 +104,27 @@ function eventsOf(user) {
   for (const s of mine(user).sources) {
     for (const e of seen.get(s.id)?.events || []) {
       const key = `${e.start}|${e.end}|${e.title.toLowerCase()}`
-      if (!out.has(key)) out.set(key, e)
+      if (!out.has(key)) out.set(key, { ...e, key: createHash('sha1').update(key).digest('hex').slice(0, 10) })
     }
   }
   return [...out.values()]
+}
+
+const joinable = e => Boolean(e.link || e.page) && !e.allDay && Date.parse(e.end) > Date.now()
+/** An event without its link, which often has the passcode in it: that stays here. */
+const forShow = ({ link, page, site, ...e }) => ({ ...e, canJoin: joinable({ ...e, link, page }) })
+
+/**
+ * Where and when to join one of the calendar's meetings: { url, joinAt, title }.
+ * The link is found now if it was not in view before, which takes a few seconds.
+ */
+export async function toJoin(user, key) {
+  const e = eventsOf(user).find(x => x.key === key)
+  if (!e) throw fail(404, 'That meeting isn’t in your calendar any more.')
+  if (Date.parse(e.end) <= Date.now()) throw fail(400, `“${e.title}” has finished.`)
+  const url = e.link || (e.page ? await findLink(e.site, e.page, e.title) : null)
+  if (!url) throw fail(404, `I couldn’t find a Teams, Meet or Zoom link for “${e.title}”.`)
+  return { url, joinAt: e.start, title: e.title }
 }
 
 /** Everything the page shows. Reads calendars in the background if they are out of date. */
@@ -125,7 +142,7 @@ export async function view(user, { now = Date.now() } = {}) {
     reading: me.sources.some(s => seen.get(s.id)?.busy),
     hours: me.hours,
     suggestions,
-    days: Array.from({ length: 7 }, (_, i) => dayPlan(events, new Date(today.getFullYear(), today.getMonth(), today.getDate() + i), now)),
+    days: Array.from({ length: 7 }, (_, i) => dayPlan(events, new Date(today.getFullYear(), today.getMonth(), today.getDate() + i), now)).map(d => ({ ...d, events: d.events.map(forShow) })),
   }
 }
 
@@ -225,6 +242,9 @@ export function closeSuggestion(user, id, status) {
   save()
 }
 
+/** Whether someone asked for Buddy to go to a meeting, in their own words: a calendar's words cannot. */
+export const askedToJoin = text => /\b(join|send|go|going|attend|sit in|record|take notes|notes for|cover|hop (on|in)|jump (on|in)|dial in)\b/i.test(text)
+
 /** Whether something said to Buddy could be about the calendar: if not, there is no need to send it along. */
 export const aboutCalendar = text => /\b(calendar|diary|schedule|agenda|meetings?|clash(es)?|conflicts?|appointments?|free|busy|available|day|week|today|tomorrow|tonight|morning|afternoon|evening|(mon|tues|wednes|thurs|fri|satur|sun)days?|next|when|move|shuffle|reschedule|book|slot|lunch|break|focus|join|send|it|that|one|number|done|dismiss)\b/i.test(text)
 
@@ -237,8 +257,11 @@ export async function brief(user, { now = Date.now() } = {}) {
   if (!me.sources.length) return null
   await Promise.race([refresh(user), new Promise(r => setTimeout(r, 4000))])
   const events = eventsOf(user)
-  if (!events.length && me.sources.every(s => !seen.get(s.id)?.at)) return { text: 'Their calendar could not be read just now.', suggestions: [] }
-  const line = e => `  - ${e.allDay ? 'all day' : `${clock(Date.parse(e.start))}–${clock(Date.parse(e.end))}`}: ${JSON.stringify(e.title)}${e.names.length ? ` with ${e.names.slice(0, 4).map(n => JSON.stringify(n)).join(', ')}${e.people > 4 ? ` and ${e.people - 4} more` : ''}` : ''}${e.reply === 'waiting' ? ' (not answered yet)' : ''}${e.link ? ` meeting link ${e.link}` : ''}`
+  if (!events.length && me.sources.every(s => !seen.get(s.id)?.at)) return { text: 'Their calendar could not be read just now.', suggestions: [], meetings: [] }
+  // Meetings it could be sent to are numbered: the AI says which, and never sees a link.
+  const meetings = []
+  const numbered = e => (joinable(e) ? ` [meeting ${meetings.push(e.key)}]` : '')
+  const line = e => `  - ${e.allDay ? 'all day' : `${clock(Date.parse(e.start))}–${clock(Date.parse(e.end))}`}: ${JSON.stringify(e.title)}${e.names.length ? ` with ${e.names.slice(0, 4).map(n => JSON.stringify(n)).join(', ')}${e.people > 4 ? ` and ${e.people - 4} more` : ''}` : ''}${e.reply === 'waiting' ? ' (not answered yet)' : ''}${numbered(e)}`
   const today = new Date(now)
   // Up to the third working day, so that on a Friday it can talk about Monday.
   const ahead = []
@@ -258,5 +281,5 @@ export async function brief(user, { now = Date.now() } = {}) {
     .map(d => `${d.name} (${new Date(d.date).toDateString()}): ${d.meetings} meeting(s), ${Math.round(d.minutes / 6) / 10} hours. Free in working hours: ${d.free}.${clashes(d)}${d.events.length ? `\n${d.events.slice(0, 20).map(line).join('\n')}` : ''}`)
   const suggestions = suggest(events, { now, hours: me.hours, limit: 20 }).filter(s => !me.closed[s.id]).slice(0, 5)
   const tips = suggestions.map((s, i) => `  ${i + 1}. ${s.title}. ${s.why}${s.move ? ` It could go to: ${dayPlan([], new Date(s.move.to.start), now).name} ${clock(Date.parse(s.move.to.start))}–${clock(Date.parse(s.move.to.end))}.` : ''}`)
-  return { text: `${days.join('\n')}\nWhat you would suggest changing (ideas only: none of these new times are in the calendar, so those times are still free):\n${tips.join('\n') || '  nothing: it looks fine'}`, suggestions }
+  return { text: `${days.join('\n')}\nWhat you would suggest changing (ideas only: none of these new times are in the calendar, so those times are still free):\n${tips.join('\n') || '  nothing: it looks fine'}`, suggestions, meetings }
 }

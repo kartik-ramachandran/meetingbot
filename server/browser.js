@@ -23,8 +23,8 @@ const SECRET = /KEY|SECRET|PASSWORD|TOKEN|DATABASE_URL|CONNECTION_STRING|CLIENT_
 // next week alone is ignored: Outlook always opens on this one.)
 const views = base => () => [`${base}/view/week`, `${base}/view/month`]
 const OUTLOOK = ['outlook.live.com', 'outlook.office.com', 'outlook.office365.com', 'outlook.cloud.microsoft']
-const personal = { home: OUTLOOK, pages: views('https://outlook.live.com/calendar/0') }
-const work = { home: OUTLOOK, pages: views('https://outlook.office.com/calendar') }
+const personal = { home: OUTLOOK, outlook: true, item: 'https://outlook.live.com/calendar/0/item/', pages: views('https://outlook.live.com/calendar/0') }
+const work = { home: OUTLOOK, outlook: true, item: 'https://outlook.office.com/calendar/item/', pages: views('https://outlook.office.com/calendar') }
 /**
  * The calendars it can read: where to sign in, then what to open and which
  * addresses mean it worked. Outlook has two homes, and people sign in to either
@@ -130,37 +130,55 @@ export async function signIn(site, { args = [] } = {}) {
 
 let queue = Promise.resolve()    // one profile, so one thing at a time
 
-/** The words on a calendar's pages. Throws with code 'signed-out' when they need to sign in. */
+/** A calendar's pages, { pages, items }. Throws with code 'signed-out' when they need to sign in. */
 export function readSite(site, from) {
-  const next = queue.then(() => readNow(site, from))
+  return inTurn(() => readNow(site, from))
+}
+
+/** The meeting link on one event's own page in Outlook, or null if it has none. */
+export function findLink(site, page, title) {
+  return inTurn(async () => {
+    const answer = await once(site, SITES[site].tries.slice(0, 1).map(t => ({ ...t, pages: () => [page], find: title })))
+    return answer.link || null
+  })
+}
+
+function inTurn(work) {
+  const next = queue.then(work)
   queue = next.catch(() => {})
   return next
 }
 
 async function readNow(site, from) {
+  const answer = await once(site, SITES[site].tries, from)
+  // Each event's own page, for its link when it is wanted.
+  return { pages: answer.pages, items: (answer.items || []).map(({ id, ...i }) => ({ ...i, page: answer.via.item ? answer.via.item + encodeURIComponent(id) : null })) }
+}
+
+async function once(site, tries, from) {
   const browser = await find()
   if (!browser) throw new Error('Buddy has no browser to use on this computer')
   if (open || running(browser)) throw new Error('Buddy’s browser window is open. Close it and I’ll carry on')
-  const { name, tries } = SITES[site]
+  const { name } = SITES[site]
   reading = true
   let answer
   try {
-    for (const { pages, home } of tries) {
-      answer = await ask(browser, pages(from), home)
+    for (const via of tries) {
+      answer = { ...await ask(browser, { pages: via.pages(from), home: via.home, outlook: via.outlook, find: via.find }), via }
       if (!answer.signedOut) break
     }
   } finally { reading = false }
   if (answer.signedOut) throw Object.assign(new Error(`You’re not signed in to ${name} in Buddy’s browser`), { code: 'signed-out' })
   if (answer.error === 'in-use') throw new Error('Buddy’s browser window is open. Close it and I’ll carry on')
   if (answer.error) throw new Error(`I couldn’t open ${name}: ${answer.error}`)
-  return answer.pages
+  return answer
 }
 
 /** Have a process of its own read these pages (bot/src/browse.js). */
-async function ask(browser, pages, home) {
+async function ask(browser, what) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SECRET.test(k)))
   const child = fork(READER, [], { cwd: BOT_DIR, execPath: process.execPath, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
-    env: { ...env, ELECTRON_RUN_AS_NODE: '1', BROWSE: JSON.stringify({ profile: profileFor(browser), channel: browser.channel, exe: browser.channel ? undefined : browser.exe, pages, home }) } })
+    env: { ...env, ELECTRON_RUN_AS_NODE: '1', BROWSE: JSON.stringify({ profile: profileFor(browser), channel: browser.channel, exe: browser.channel ? undefined : browser.exe, ...what }) } })
   const answer = await new Promise(resolve => {
     const timer = setTimeout(() => resolve({ error: 'it took too long' }), READ_TIMEOUT_MS)
     child.on('message', m => { clearTimeout(timer); resolve(m) })

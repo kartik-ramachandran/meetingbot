@@ -33,7 +33,7 @@ import * as pa from './pa.js'
 const NAME = 'Buddy'
 const ACTIONS = ['screenshot', 'start_recording', 'stop_recording', 'look_at_screen', 'send_buddy', 'stop_buddy',
   'remind', 'pause_wellbeing', 'open_meeting', 'open_app', 'web_search', 'news', 'read_page', 'open_url',
-  'find_files', 'read_files', 'open_file', 'heartbeat_check', 'heartbeat_done', 'calendar_done']
+  'find_files', 'read_files', 'open_file', 'heartbeat_check', 'heartbeat_done', 'calendar_done', 'join_calendar']
 // Looked up here, then answered from what was found (see lookUp below).
 const LOOKUPS = ['web_search', 'news', 'read_page']
 
@@ -61,6 +61,7 @@ Actions (use one only when the user asks for it; otherwise "action": null):
 - {"type":"read_files","files":[<numbers from the files you found, at most 3>],"question":"<what they want to know, or \"summarise it\">"} — read files you found and answer about them ("what does the second one say", "summarise the first two", "does it mention the deadline"). Say something short like "Let me read it."
 - {"type":"open_file","file":<number from the files you found>,"in_folder":true|false} — open a file you found, or show it in its folder.
 - {"type":"heartbeat_check"} — check their mail, calendar, chats and meetings now for what needs them ("anything I need to know?", "check my stuff"). Say something short like "I'll have a look. Give me a minute."
+- {"type":"join_calendar","meeting":<the number in [meeting N] in their calendar>,"talk":true|false} — go to a meeting that is in their calendar ("join my 2 o'clock", "go to the design review", "take notes in my next meeting"). "talk": false for notes only. If more than one could be meant, ask which. Use send_buddy only for a link they copied or gave you.
 - {"type":"calendar_done","item":<number from what you would suggest changing>,"wanted":true|false} — put away one of your calendar suggestions when they say they have done it (true) or don't want it (false).
 - {"type":"heartbeat_done","item":<number from the Heartbeat list>} — mark a Heartbeat item done when they say they've handled it ("I've sent the lease", "done with number 2").
 
@@ -110,7 +111,7 @@ async function transcribe(b64) {
   }
 }
 
-export async function handleAssistant(req, res, user) {
+export async function handleAssistant(req, res, user, { join } = {}) {
   let body
   try { body = JSON.parse((await readBody(req, 6 * 1024 * 1024)).toString('utf8') || '{}') }
   catch { return send(res, 400, { error: 'That request was not valid JSON.' }) }
@@ -173,6 +174,23 @@ export async function handleAssistant(req, res, user) {
       const item = beatItems[Number(action.item) - 1]
       if (item) { heartbeat.updateItem(user, item.id, { status: 'done' }); say = say || `Marked done: ${item.title}.` }
       else say = 'Which one? Tell me its number on your Heartbeat list.'
+      action = null
+    }
+    // Joining happens here: the desktop, like the AI, is not given the link.
+    if (action?.type === 'join_calendar') {
+      const key = calendar?.meetings[Number(action.meeting) - 1]
+      const lately = `${heard}\n${(Array.isArray(body.history) ? body.history : []).slice(-2).map(t => t.you || '').join('\n')}`
+      if (!key || !join) say = 'Which meeting? I can see the ones on your My day page.'
+      else if (!pa.askedToJoin(lately)) say = say || 'Would you like me to join it?'
+      else {
+        try {
+          const went = await join(key, { talk: typeof action.talk === 'boolean' ? action.talk : undefined })
+          const at = new Date(went.startsAt)
+          say = went.shared ? `I’m already going to ${went.title}.`
+            : went.status === 'scheduled' ? `Okay, I’ll join ${went.title} at ${at.toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true })}${at.toDateString() === new Date().toDateString() ? '' : ` on ${at.toLocaleDateString('en-GB', { weekday: 'long' })}`}.`
+              : `I’m on my way to ${went.title}. Let me in from the lobby.`
+        } catch (e) { say = e.status ? e.message : 'Sorry, I couldn’t get into that one.'; console.error(`[buddy] could not join: ${e.message}`) }
+      }
       action = null
     }
     if (action?.type === 'calendar_done') {

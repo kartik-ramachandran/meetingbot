@@ -244,8 +244,25 @@ export function outlookEvent(label, owner = '') {
     people: by ? 1 : 0, names: by && !mine ? [clip(by, 60)] : [], recurring: rest.some(x => /recurring/i.test(x)), where: clip(where, 120) || null, link: meetingLink(where), url: null, calendar: 'Outlook' }
 }
 
+const ANSWER = { accept: 'accepted', organizer: 'accepted', tentative: 'tentative', tentativelyaccepted: 'tentative', decline: 'declined', noresponsereceived: 'waiting' }
+
+/** An event as Outlook's page was sent it (bot/src/browse.js), as Buddy knows them. */
+export function outlookItem(i) {
+  const s = new Date(i.start), f = new Date(i.end)
+  if (i.cancelled || /^cancell?ed:/i.test(i.title) || Number.isNaN(s.getTime()) || !(f > s)) return null
+  const mine = i.mine || !i.meeting
+  return { id: clip(`${i.title}|${s.toISOString()}`, 160), title: clip(i.title, 140) || '(no title)', start: s.toISOString(), end: f.toISOString(), allDay: i.allDay === true,
+    busy: !/^(free|workingelsewhere)$/i.test(i.shows), reply: mine ? 'accepted' : ANSWER[String(i.answer).toLowerCase()] || (/^tentative$/i.test(i.shows) ? 'tentative' : null), mine,
+    organiser: i.organiser ? { name: clip(i.organiser, 60), email: null } : null,
+    // It says who called it, but not who else is coming: at least that person.
+    people: i.meeting ? 1 : 0, names: i.meeting && !mine && i.organiser ? [clip(i.organiser, 60)] : [], recurring: i.recurring === true, where: clip(i.where, 120) || null,
+    link: meetingLink(i.link, i.where), page: i.meeting && i.page ? i.page : null, url: null, calendar: 'Outlook' }
+}
+
 /** The events on Outlook's calendar pages. Read here: nothing is sent to the AI. */
-export function eventsFromOutlook(pages, from, to) {
+export function eventsFromOutlook(pages, from, to, items = []) {
+  const known = new Map(items.map(outlookItem).filter(Boolean).filter(e => Date.parse(e.end) > from.getTime() && Date.parse(e.start) < to.getTime()).map(e => [`${e.title}|${e.start}|${e.end}`, e]))
+  if (known.size) return [...known.values()].slice(0, MAX_EVENTS)
   const out = new Map()
   for (const { text } of pages) {
     const owner = /^Title: Calendar [-–] (.+?) [-–] Outlook/m.exec(text)?.[1] || ''

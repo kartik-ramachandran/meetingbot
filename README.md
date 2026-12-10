@@ -189,6 +189,11 @@ Teams, Meet or Zoom link get a **Send Buddy** button.
   Google Calendar connected to your Claude account (claude.ai → Settings →
   Connectors), choose **Use my Claude account**: the Claude CLI reads it, with
   only the tools that list events allowed.
+- **Going to a meeting in it:** press **Send Buddy**, or say "join my 2 o'clock"
+  or "take notes in the design review". It goes only when asked. The link is
+  found then if it was not already known (a few seconds, for Outlook). Links
+  stay on the computer: the page and the AI are told only that a meeting can be
+  joined. One Buddy is sent to is kept with that meeting's record, like any other.
 - **It only reads.** Nothing in it can move, accept, decline or send anything.
 - **Asking:** "what's my day like?", "do I have any clashes?", "when am I free
   tomorrow?", "what should I move?"

@@ -8,12 +8,13 @@ const dir = mkdtempSync(path.join(tmpdir(), 'pa-'))
 Object.assign(process.env, { OUT_DIR: path.join(dir, 'recordings'), SETTINGS_FILE: path.join(dir, 's.json') })
 test.after(() => rmSync(dir, { recursive: true, force: true }))
 
-let windows = [], before = false, pageText = 'A page', signedOut = false, forgotten = 0, asked = 0
+let items = [], looked = [], windows = [], before = false, pageText = 'A page', signedOut = false, forgotten = 0, asked = 0
 const site = name => ({ name, start: 'https://x', home: [], pages: () => [] })
 mock.module('./browser.js', { namedExports: {
   SITES: { google: site('Google Calendar'), outlook: { ...site('Outlook.com'), outlook: true } }, usedBefore: async () => before, browserName: async () => 'Edge',
   signIn: site => new Promise(r => { windows.push({ site, r }) }),
-  readSite: async () => { if (signedOut) throw Object.assign(new Error('You’re not signed in to Google Calendar in Buddy’s browser'), { code: 'signed-out' }); return [{ url: 'x', text: pageText }] },
+  readSite: async () => { if (signedOut) throw Object.assign(new Error('You’re not signed in to Google Calendar in Buddy’s browser'), { code: 'signed-out' }); return { pages: [{ url: 'x', text: pageText }], items } },
+  findLink: async (site, page, title) => { looked.push([site, page, title]); return page.includes('nolink') ? null : 'https://teams.microsoft.com/l/meetup-join/19%3afound/0' },
   forget: async () => { forgotten++ }, windowOpen: async () => false,
 } })
 const soon = new Date(Date.now() + 2 * 3600_000), later = new Date(Date.now() + 3 * 3600_000)
@@ -76,6 +77,32 @@ test('Outlook is read without asking the AI', async () => {
   const v = await settle(x => x.calendars.some(c => c.site === 'outlook') && !x.signingIn.length)
   assert.ok(events(v).some(e => e.title === 'Private thing')); assert.equal(asked, n)
   await pa.removeCalendar(me, v.calendars.find(c => c.site === 'outlook').id); pageText = was
+})
+
+test('joining: the link is found when asked for, and never shown or given to the AI', async () => {
+  const on = h => new Date(Date.now() + h * 3600_000).toISOString()
+  const item = (title, h, extra) => ({ title, start: on(h), end: on(h + .5), meeting: true, organiser: 'Sam Lee', shows: 'Busy', answer: 'Accept', ...extra })
+  items = [item('Has a link', .2, { link: 'https://teams.microsoft.com/meet/123456789012?p=SECRET' }), item('Needs looking up', 1, { page: 'https://outlook.office.com/calendar/item/PAGEID' }), item('No link at all', 2, { page: 'https://outlook.office.com/calendar/item/nolink' }), item('Lunch', 3, { meeting: false })]
+  await pa.addCalendar(me, { kind: 'browser', site: 'outlook' }); await settle(x => x.signingIn[0]?.state === 'open'); closeWindow()
+  const v = await settle(x => x.calendars.some(c => c.site === 'outlook') && !x.signingIn.length)
+  const e = t => events(v).find(x => x.title === t)
+  assert.ok(!JSON.stringify(v).includes('SECRET') && !JSON.stringify(v).includes('PAGEID'), 'not to the page')
+  assert.deepEqual(['Has a link', 'Needs looking up', 'Lunch'].map(t => e(t).canJoin), [true, true, false])
+  const b = await pa.brief(me)
+  assert.ok(!/SECRET|PAGEID|https:/.test(b.text), 'nor to the AI'); assert.match(b.text, /"Has a link".*\[meeting 1\]/); assert.equal(b.meetings[0], e('Has a link').key)
+  assert.equal((await pa.toJoin(me, b.meetings[0])).url, 'https://teams.microsoft.com/meet/123456789012?p=SECRET'); assert.equal(looked.length, 0)
+  const found = await pa.toJoin(me, e('Needs looking up').key)
+  assert.match(found.url, /found/); assert.equal(found.joinAt, e('Needs looking up').start); assert.deepEqual(looked[0], ['outlook', 'https://outlook.office.com/calendar/item/PAGEID', 'Needs looking up'])
+  await assert.rejects(pa.toJoin(me, e('No link at all').key), /couldn’t find a Teams/)
+  await assert.rejects(pa.toJoin(me, 'nonsense'), /isn’t in your calendar/)
+  items = []
+  await pa.removeCalendar(me, v.calendars.find(c => c.site === 'outlook').id)
+})
+
+test('only the person’s own words send Buddy to a meeting', () => {
+  const { askedToJoin } = pa
+  for (const yes of ['join my 2 o’clock', 'send yourself to the design review', 'take notes in my next meeting', 'Buddy, go to that one']) assert.ok(askedToJoin(yes), yes)
+  for (const no of ['what’s my day like?', 'when am I free', 'any clashes']) assert.ok(!askedToJoin(no), no)
 })
 
 test('the calendar only goes with questions that could be about it', () => {

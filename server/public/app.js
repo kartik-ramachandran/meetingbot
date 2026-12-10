@@ -1434,16 +1434,17 @@ function drawDay(day, token) {
   }
 
   const send = async (e, button) => {
-    if (!confirm(`Send Buddy to “${e.title}”? It will ask to join ${Date.parse(e.start) > Date.now() ? `at ${clock(e.start)}` : 'now'} and record the meeting.`)) return
+    if (!confirm(`Send Buddy to “${e.title}”?\n\nIt will ask to join ${Date.parse(e.start) > Date.now() ? `at ${clock(e.start)}` : 'now'}, record and transcribe the meeting, and say so in its chat. Make sure the people in it are happy with that.`)) return
     button.disabled = true
+    toast('Finding the link…')
     try {
-      const rec = await api('/api/app/meetings', { method: 'POST', body: JSON.stringify({ url: e.link, joinAt: e.start }) })
+      const rec = await api('/api/app/day/join', { method: 'POST', body: JSON.stringify({ key: e.key }) })
       toast(rec.shared ? 'Buddy is already going to that one.' : 'Buddy will be there.')
     } catch (err) { toast(err.message); button.disabled = false }
   }
   const event = e => {
     const over = Date.parse(e.end) < Date.now()
-    const button = e.link && !over && !e.allDay && h('button', { class: 'secondary small', type: 'button' }, icon('robot'), 'Send Buddy')
+    const button = e.canJoin && h('button', { class: 'secondary small', type: 'button' }, icon('robot'), 'Send Buddy')
     button?.addEventListener('click', () => send(e, button))
     return h('li', { class: `day-event${e.clash ? ' clash' : ''}${over ? ' over' : ''}${e.busy === false || e.reply === 'declined' ? ' free' : ''}` },
       h('span', { class: 'day-time' }, e.allDay ? 'All day' : span(e.start, e.end)),

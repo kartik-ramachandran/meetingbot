@@ -186,7 +186,19 @@ function mine(user, rec) {
 }
 
 async function sendMeeting(req, res, port, user) {
-  const body = await readJson(req)
+  const { status, record } = await sendBuddy(await readJson(req), port, user)
+  return send(res, status, record)
+}
+
+/** Send Buddy to a meeting in someone's calendar (pa.js), by its key. */
+async function joinFromCalendar(user, port, key, { talk } = {}) {
+  const { url, joinAt, title } = await pa.toJoin(user, key)
+  const { record } = await sendBuddy({ url, joinAt, ...(typeof talk === 'boolean' ? { talk } : {}) }, port, user)
+  return { ...record, title, startsAt: joinAt }
+}
+
+/** Send Buddy to a meeting: { status, record }. */
+async function sendBuddy(body, port, user) {
 
   // A passcode, when the meeting has one. Kept on the server with the meeting
   // (a scheduled bot needs it later); never sent back to the browser or logged.
@@ -228,7 +240,7 @@ async function sendMeeting(req, res, port, user) {
     const same = await store.findShared({ url: url.href, joinAt, ownerId: user.local ? null : user.id })
     if (same) {
       console.log(`[app]   ${same.id} — already has a notetaker; shared instead of sending another`)
-      return send(res, 200, { ...store.publicView(same), shared: true })
+      return { status: 200, record: { ...store.publicView(same), shared: true } }
     }
   }
 
@@ -236,7 +248,7 @@ async function sendMeeting(req, res, port, user) {
     owner: user.local ? null : user })
   if (joinAt) console.log(`[app]   ${rec.id} — scheduled ${botName} for ${joinAt}`)
   else await launchRecord(rec, port)
-  return send(res, 201, store.publicView(await store.get(rec.id)))
+  return { status: 201, record: store.publicView(await store.get(rec.id)) }
 }
 
 async function requireBots() {
@@ -600,7 +612,7 @@ export async function handleApp(req, res, { port }) {
   // The desktop robot's voice: the same natural voice the notetaker speaks
   // with in meetings (Settings → Voice). 204 when no voice service is set up.
   // Talking to Buddy on the desktop (see assistant.js).
-  if (pathname === '/api/app/assistant' && req.method === 'POST') return handleAssistant(req, res, user)
+  if (pathname === '/api/app/assistant' && req.method === 'POST') return handleAssistant(req, res, user, { join: (key, options) => joinFromCalendar(user, port, key, options) })
   if (pathname === '/api/app/assistant/look' && req.method === 'POST') return handleLook(req, res)
   if (pathname === '/api/app/assistant/read' && req.method === 'POST') return handleRead(req, res)
 
@@ -635,6 +647,10 @@ export async function handleApp(req, res, { port }) {
   if (pathname === '/api/app/day/hours' && req.method === 'POST') {
     pa.setHours(user, await readJson(req))
     return send(res, 200, await pa.view(user))
+  }
+  if (pathname === '/api/app/day/join' && req.method === 'POST') {
+    const { key, talk } = await readJson(req)
+    return send(res, 201, await joinFromCalendar(user, port, String(key || ''), { talk }))
   }
   const dayItem = /^\/api\/app\/day\/(calendars|suggestions)\/([a-f0-9]{8})$/.exec(pathname)
   if (dayItem?.[1] === 'calendars' && req.method === 'DELETE') {
