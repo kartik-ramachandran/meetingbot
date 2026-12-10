@@ -1,0 +1,14 @@
+# HTTPS for the notetaker. With a public DNS name pointing here and ports 80
+# and 443 open, Caddy gets and renews a Let's Encrypt certificate by itself.
+# On a network with no public name, set CADDY_TLS="tls internal" in .env and
+# trust Caddy's own certificate authority on the few computers that use it.
+
+{$DOMAIN} {
+	{$CADDY_TLS}
+	encode gzip
+	reverse_proxy web:8080
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

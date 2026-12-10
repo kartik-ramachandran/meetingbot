@@ -1,0 +1,11 @@
+node_modules/
+desktop/artifacts/
+recordings/
+_smoke/
+*.log
+.env
+.DS_Store
+server/settings.json
+server/.msauth.json
+deploy/azure/notetaker.env
+server/.auth.json

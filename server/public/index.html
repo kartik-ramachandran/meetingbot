@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Buddy</title>
+  <meta name="description" content="Send Buddy to your meetings and get the notes afterwards.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/icons.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#view">Skip to content</a>
+  <header class="top">
+    <a class="brand" href="#/" aria-label="Buddy home">
+      <img class="brand-wordmark" src="/buddy-logo.svg" alt="Buddy" width="156" height="48">
+    </a>
+    <nav aria-label="Main">
+      <a href="#/"><span data-icon="meetings"></span>Meetings</a>
+      <a href="#/heartbeat"><span data-icon="heartbeat"></span>Heartbeat</a>
+      <a href="#/settings"><span data-icon="settings"></span>Settings</a>
+      <a href="#/help"><span data-icon="help"></span>Help</a>
+    </nav>
+    <div id="auth" class="auth" aria-live="polite"></div>
+  </header>
+
+  <div id="notices" class="wrap" aria-live="polite"></div>
+
+  <main id="view" class="wrap" tabindex="-1">
+    <p class="muted">Loading…</p>
+  </main>
+
+  <footer class="wrap foot muted">
+    <span class="footer-brand">Less typing. More being there.</span>
+    <span>Let everyone know before recording a meeting.</span>
+  </footer>
+</body>
+</html>

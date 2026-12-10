@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeting companion · Avatar preview</title>
+<style>
+  *{box-sizing:border-box}body{margin:0;background:#080d16;color:#edf4f4;font:16px system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:40px 24px}main{width:min(100%,1000px)}header{display:flex;align-items:center;gap:12px;color:#a2b8bc;font-size:12px;letter-spacing:2px;text-transform:uppercase}header span{color:#a5f1d7;font-size:25px}h1{font-size:clamp(32px,5vw,52px);font-weight:500;letter-spacing:-2px;margin:24px 0 12px}p{color:#96a8ba;line-height:1.6}canvas{width:100%;display:block;border-radius:22px;border:1px solid #2b3d4c;box-shadow:0 32px 100px #0006;margin:30px 0 24px}footer{display:flex;gap:16px;align-items:center;flex-wrap:wrap}button,input,select{font:inherit;border:1px solid #354956;background:#13212c;color:#edf4f4;border-radius:10px;padding:12px 16px}button{cursor:pointer}button:hover{background:#233945}input{max-width:230px}label{font-size:13px;color:#96a8ba}small{color:#96a8ba;margin-left:auto}button:focus-visible,input:focus-visible{outline:2px solid #a5f1d7;outline-offset:4px}
+</style>
+<main>
+  <header><span>✳</span> Meeting companion / 01</header>
+  <h1>A little more presence.</h1>
+  <p>A calm, expressive companion for your next conversation.</p>
+  <canvas width="960" height="540" role="img" aria-label="Animated robot meeting companion"></canvas>
+  <footer><label>Character <select id="style"><option value="robot">Robot</option><option value="eve">EVE</option><option value="walle">WALL-E</option><option value="spongebob">SpongeBob</option><option value="alexa">Alexa-inspired</option></select></label><button id="toggle" aria-pressed="false">Pause animation</button><button id="listen" aria-pressed="false">Simulate listening</button><label>Display name <input id="name" value="Notetaker" maxlength="80"></label><small id="activity" role="status">Idle · Silent camera feed</small></footer>
+</main>
+<script type="module">
+  import { drawAvatar } from './renderer.js'
+  import { createExpressionController } from './expression.js'
+  const canvas = document.querySelector('canvas'), button = document.querySelector('button'), name = document.querySelector('input')
+  const motion = matchMedia('(prefers-reduced-motion: reduce)')
+  let paused = motion.matches, elapsed = 0, previous = performance.now()
+  const expression = createExpressionController(() => elapsed * 1000)
+  const listen = document.querySelector('#listen'), status = document.querySelector('#activity')
+  let listening = false
+  listen.onclick = () => {
+    listening = !listening
+    expression.update({ listening, acknowledge: !listening })
+    listen.textContent = listening ? 'Finish speaking · Nod' : 'Simulate listening'
+    listen.setAttribute('aria-pressed', String(listening))
+    status.textContent = listening ? 'Demo · Listening' : 'Demo · Speech paused'
+  }
+  function sync() { button.textContent = paused ? 'Play animation' : 'Pause animation'; button.setAttribute('aria-pressed', String(paused)) }
+  button.onclick = () => { paused = !paused; sync() }
+  motion.onchange = () => { paused = motion.matches; sync() }
+  sync()
+  function frame(now) {
+    if (!paused) elapsed += Math.min(now - previous, 100) / 1000
+    previous = now
+    if (listening) expression.update({ listening: true })
+    drawAvatar(canvas, elapsed, name.value || 'Notetaker', motion.matches, expression.pose(), { style: document.querySelector('#style').value })
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+</script>
+</html>

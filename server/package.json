@@ -1,0 +1,32 @@
+{
+  "name": "meeting-notetaker-reference-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The notetaker web app and ingest API: send a bot to a meeting, get the transcript and notes.",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "setup": "npm install && npm run build-bot",
+    "build-bot": "docker build -t notetaker:dev ../bot",
+    "whisper": "docker run --rm --detach --publish 8000:8000 --name speaches --volume hf-hub-cache:/home/ubuntu/.cache/huggingface/hub ghcr.io/speaches-ai/speaches:latest-cpu",
+    "icons": "node scripts/build-icons.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.70.1",
+    "@azure/identity": "^4.13.3",
+    "@azure/storage-blob": "^12.34.0",
+    "@azure/storage-queue": "^12.32.0",
+    "openai": "^6.49.0",
+    "pg": "^8.23.1",
+    "sherpa-onnx-node": "^1.13.8",
+    "unpdf": "^1.8.1",
+    "ws": "^8.22.0"
+  },
+  "devDependencies": {
+    "@phosphor-icons/core": "^2.1.1"
+  }
+}

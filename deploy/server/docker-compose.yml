@@ -1,0 +1,81 @@
+# The notetaker on one server. See README, "Running it on your own server".
+#
+#   caddy   HTTPS on 80/443, in front of the web app; nothing else is exposed
+#   web     sign-in, the web page, and the meetings' work; starts one bot
+#           container per meeting through the Docker socket
+#   db      PostgreSQL, reachable only by the web app
+#
+# Bots join the "bots" network, where the only other thing is the web app: they
+# can reach it (and the internet, to join meetings), never the database.
+#
+# Settings come from .env beside this file (copy env.example; install.sh does).
+
+name: notetaker
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: notetaker
+      POSTGRES_USER: notetaker
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "notetaker", "-d", "notetaker"]
+      interval: 5s
+      retries: 20
+
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/server/Dockerfile
+    image: notetaker-web:server
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgres://notetaker:${POSTGRES_PASSWORD}@db:5432/notetaker
+      PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
+      BOT_LAUNCHER: docker
+      BOT_IMAGE: notetaker-bot:latest
+      BOT_NETWORK: notetaker_bots
+      BOT_API_BASE: http://web:8080
+      OUT_DIR: /data/recordings
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - recordings:/data/recordings
+    # Lets the app (not root) use the Docker socket; install.sh fills it in.
+    group_add: ["${DOCKER_GID:-0}"]
+    networks: [backend, bots, edge]
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN}
+      CADDY_TLS: ${CADDY_TLS:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    networks: [edge]
+    depends_on: [web]
+
+networks:
+  backend:
+    internal: true
+  bots:
+    name: notetaker_bots
+  edge: {}
+
+volumes:
+  pgdata:
+  recordings:
+  caddy_data:

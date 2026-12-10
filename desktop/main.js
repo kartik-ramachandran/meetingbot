@@ -1,0 +1,242 @@
+// The notetaker as a Windows app.
+//
+// The notetaker's server runs inside this app, listening on this computer only
+// (127.0.0.1), and the window shows its web page. Each meeting's bot is a
+// background process driving Microsoft Edge (server/launcher-process.js), so
+// there is no Docker, no hosting and nothing to install but this.
+//
+// Closing the window keeps the app in the tray: bots in meetings carry on, and
+// scheduled ones still go out on time. While a bot is in a meeting the
+// computer is kept from sleeping. Quitting asks the bots to leave first.
+//
+// Keys never go through the page. Whoever looks after the notetaker sends
+// people a setup file (the same settings as server/.env); the app keeps it in
+// its own folder (%APPDATA%\Buddy) and asks for it on first run.
+
+import { app, BrowserWindow, Tray, Menu, dialog, powerSaveBlocker, shell, nativeImage } from 'electron'
+import path from 'node:path'
+import { existsSync, cpSync, copyFileSync, mkdirSync, writeFileSync, readFileSync, createWriteStream } from 'node:fs'
+import { format } from 'node:util'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createCompanion } from './companion.js'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const PORT = Number(process.env.NOTETAKER_PORT || 47200)
+const URL_HOME = `http://localhost:${PORT}/`
+const hidden = process.argv.includes('--hidden')
+
+// In the installed app, the server and the bot sit beside it in resources/;
+// running from the repository, they are the repository's own.
+const resources = app.isPackaged ? process.resourcesPath : path.join(here, '..')
+const SERVER_DIR = path.join(resources, 'server')
+const BOT_DIR = path.join(resources, 'bot')
+// NOTETAKER_DATA: a separate folder, for trying a build without touching yours.
+if (process.env.NOTETAKER_DATA) app.setPath('userData', process.env.NOTETAKER_DATA)
+const data = app.getPath('userData')
+// The app was called Notetaker: bring its setup, settings and recordings across,
+// once, the first time Buddy runs. The old folder is left as it was.
+if (!process.env.NOTETAKER_DATA && !existsSync(path.join(data, 'notetaker.env'))) {
+  const old = path.join(app.getPath('appData'), 'Notetaker')
+  for (const name of ['notetaker.env', 'settings.json', 'desktop.json', 'auth.json', 'recordings']) {
+    try { if (existsSync(path.join(old, name))) cpSync(path.join(old, name), path.join(data, name), { recursive: true, errorOnExist: false }) }
+    catch (e) { console.error(`[desktop] could not bring ${name} across from Notetaker: ${e.message}`) }
+  }
+}
+const envFile = path.join(data, 'notetaker.env')
+const prefsFile = path.join(data, 'desktop.json')
+mkdirSync(data, { recursive: true })
+
+// One copy per person: a second launch just shows the first one's window.
+if (!app.requestSingleInstanceLock()) app.exit(0)
+
+// Everything the app and its server say goes to buddy.log in the app's
+// folder, for when something goes wrong on someone's computer.
+const logFile = createWriteStream(path.join(data, 'buddy.log'), { flags: 'a' })
+for (const level of ['log', 'warn', 'error']) {
+  const original = console[level].bind(console)
+  console[level] = (...args) => {
+    logFile.write(`${new Date().toISOString()} ${format(...args)}
+`)
+    original(...args)
+  }
+}
+process.on('uncaughtException', e => console.error('[desktop] uncaught:', e?.stack || e))
+console.log(`[desktop] Buddy ${app.getVersion()} starting; data in ${data}`)
+
+const prefs = (() => { try { return JSON.parse(readFileSync(prefsFile, 'utf8')) } catch { return {} } })()
+const savePrefs = () => writeFileSync(prefsFile, JSON.stringify(prefs, null, 2))
+
+Object.assign(process.env, {
+  PORT: String(PORT),
+  HOST: '127.0.0.1',
+  ENV_FILE: envFile,
+  OUT_DIR: path.join(data, 'recordings'),
+  SETTINGS_FILE: path.join(data, 'settings.json'),
+  AUTH_FILE: path.join(data, 'auth.json'),
+  BOT_LAUNCHER: 'process',
+  BOT_DIR,
+  // Whisper and Kokoro, installed with the app (scripts/speech.mjs); from the
+  // repository, the ones the last `npm run stage` laid out.
+  SPEECH_DIR: process.env.SPEECH_DIR || (app.isPackaged ? path.join(resources, 'speech') : path.join(here, 'stage', 'speech')),
+})
+
+let win = null
+let tray = null
+let quitting = false
+let bots = 0
+let awake = null
+let companion = null
+
+const icon = () => nativeImage.createFromPath(path.join(here, 'assets', 'icon.png'))
+
+/** Ask for the setup file. True if one was put in place. */
+async function chooseSetupFile(parent) {
+  const { canceled, filePaths } = await dialog.showOpenDialog(parent, {
+    title: 'Choose the Buddy setup file',
+    buttonLabel: 'Use this setup file',
+    properties: ['openFile'],
+    filters: [{ name: 'Buddy setup', extensions: ['env', 'txt'] }, { name: 'All files', extensions: ['*'] }],
+  })
+  if (canceled || !filePaths[0]) return false
+  copyFileSync(filePaths[0], envFile)
+  return true
+}
+
+async function firstRun() {
+  if (existsSync(envFile)) return
+  const { response } = await dialog.showMessageBox({
+    type: 'info',
+    title: 'Set up Buddy',
+    message: 'Buddy needs its setup file.',
+    detail: 'Whoever looks after Buddy for your team will have sent you a setup file. Choose it now, or later from the tray icon (Load setup file).',
+    buttons: ['Choose setup file…', 'Later'],
+    defaultId: 0,
+  })
+  if (response === 0) await chooseSetupFile()
+}
+
+async function startServer() {
+  // A server that cannot load must say so, not leave the app hanging.
+  await Promise.race([
+    import(pathToFileURL(path.join(SERVER_DIR, 'server.js')).href),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('Buddy took too long to load')), 30_000)),
+  ])
+  // server.js starts listening once it has loaded its records.
+  for (let i = 0; i < 100; i++) {
+    try { if ((await fetch(`${URL_HOME}healthz`)).ok) return } catch { /* not yet */ }
+    await new Promise(r => setTimeout(r, 200))
+  }
+  throw new Error('Buddy did not start')
+}
+
+function showWindow() {
+  if (win) { win.show(); win.focus(); return }
+  win = new BrowserWindow({
+    width: 1280, height: 860, minWidth: 420, minHeight: 600,
+    title: 'Buddy', icon: icon(), autoHideMenuBar: true, backgroundColor: '#ffffff',
+    webPreferences: { preload: path.join(here, 'app-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  })
+  win.loadURL(URL_HOME)
+  // The app's own pages and Microsoft sign-in stay in the window; any other
+  // link opens in the browser.
+  const inApp = url => url.startsWith(URL_HOME) || /^https:\/\/login\.(microsoftonline|live)\.com\//.test(url)
+    || (process.env.MS_LOGIN_BASE && url.startsWith(process.env.MS_LOGIN_BASE))
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' } })
+  win.webContents.on('will-navigate', (e, url) => { if (!inApp(url)) { e.preventDefault(); shell.openExternal(url) } })
+  win.on('close', e => {
+    if (quitting) return
+    e.preventDefault()
+    win.hide()
+    if (!prefs.toldAboutTray) {
+      prefs.toldAboutTray = true; savePrefs()
+      tray?.displayBalloon({ icon: icon(), title: 'Buddy is still running', content: 'It stays here in the tray so Buddy can stay in its meetings. Right-click the icon to quit.' })
+    }
+  })
+  win.on('closed', () => { win = null })
+}
+
+function updateTray() {
+  if (!tray) return
+  tray.setToolTip(bots ? `Buddy: ${bots} in ${bots === 1 ? 'a meeting' : 'meetings'}` : 'Buddy')
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Buddy', click: showWindow },
+    ...(companion ? [
+      { label: 'Talk to Buddy', accelerator: 'CommandOrControl+Alt+B', click: () => companion.talk() },
+      ...(companion.recording() ? [{ label: 'Stop screen recording', click: () => companion.stopRecording() }] : []),
+      { label: 'Show the robot', click: () => companion.summon() },
+      companion.characterMenu(),
+      companion.menu(),
+    ] : []),
+    { type: 'separator' },
+    { label: 'Load setup file…', click: async () => {
+      if (await chooseSetupFile(win)) { app.relaunch(); quit(true) }
+    } },
+    { label: 'Open recordings folder', click: () => shell.openPath(process.env.OUT_DIR) },
+    { label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin, click: item => {
+      app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--hidden'] })
+      prefs.startWithWindows = item.checked; savePrefs()
+    } },
+    { type: 'separator' },
+    { label: 'Quit Buddy', click: () => quit() },
+  ]))
+}
+
+/** Quit, after asking the bots in meetings to leave properly. */
+async function quit(force = false) {
+  if (bots && !force) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning', title: 'Quit Buddy',
+      message: `Buddy is in ${bots === 1 ? 'a meeting' : `${bots} meetings`}.`,
+      detail: 'Quitting makes them leave now. The notes cover what they recorded.',
+      buttons: ['Leave and quit', 'Keep running'], defaultId: 1, cancelId: 1,
+    })
+    if (response !== 0) return
+  }
+  quitting = true
+  companion?.stop()
+  try {
+    const local = await import(pathToFileURL(path.join(SERVER_DIR, 'launcher-process.js')).href)
+    await Promise.race([local.stopAll(), new Promise(r => setTimeout(r, 30_000))])
+  } catch { /* quitting anyway */ }
+  app.exit(0)
+}
+
+// Bots in meetings keep the computer from sleeping, and show in the tray.
+process.on('notetaker:bots', n => {
+  bots = n
+  if (n > 0 && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension')
+  if (n === 0 && awake !== null) { powerSaveBlocker.stop(awake); awake = null }
+  updateTray()
+})
+
+app.on('second-instance', showWindow)
+app.on('window-all-closed', () => { /* stay in the tray */ })
+
+app.whenReady().then(async () => {
+  // On by default, so Buddy joins scheduled meetings even if nobody opened the
+  // app. Checked on every start: after a rename or a move, Windows' entry may
+  // point at an app that is no longer there.
+  if (app.isPackaged && prefs.startWithWindows !== false && !app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin) {
+    app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] })
+    prefs.startWithWindows = true; savePrefs()
+  }
+  await firstRun()
+  try {
+    await startServer()
+  } catch (e) {
+    console.error('[desktop] could not start:', e?.stack || e)
+    dialog.showErrorBox('Buddy couldn’t start', `${e.message}
+
+Details are in ${path.join(data, 'buddy.log')}.\n\nIf another copy is running, quit it from its tray icon. Otherwise restart the computer and try again.`)
+    app.exit(1)
+    return
+  }
+  tray = new Tray(icon())
+  tray.on('click', showWindow)
+  companion = createCompanion({ home: URL_HOME, prefs, savePrefs, changed: updateTray, openApp: showWindow,
+    openMeeting: id => { showWindow(); win.loadURL(`${URL_HOME}#/meetings/${encodeURIComponent(id)}`) },
+    openPage: hash => { showWindow(); win.loadURL(`${URL_HOME}${hash}`) },
+  })
+  updateTray()
+  if (!hidden) showWindow()
+})

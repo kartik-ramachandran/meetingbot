@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Buddy</title>
+  <link rel="stylesheet" href="companion.css">
+</head>
+<body>
+  <main id="companion" class="entering">
+    <section class="bubble interactive" aria-live="polite" aria-label="Meeting reminder">
+      <header><span class="status-dot"></span> YOUR BUDDY <button id="dismiss" class="close" aria-label="Dismiss reminder">×</button></header>
+      <h1 id="title">A little help, right on time.</h1>
+      <p id="message">I’ll keep an eye on your meetings.</p>
+      <div class="actions"><button id="primary">Open notes <span>↗</span></button><button id="notes" hidden>Notes</button><button id="again" hidden>Ask again</button><select id="snooze" aria-label="Remind me again in"><option value="" selected disabled>Snooze</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select></div>
+      <form id="chat" class="chat" autocomplete="off"><input id="chat-input" type="text" maxlength="500" placeholder="Ask Buddy anything…" aria-label="Message Buddy"><button id="chat-send" type="submit" aria-label="Send">↑</button></form>
+      <footer><span>Here when you need me.</span><button id="pause">Quiet for 1 hour</button></footer>
+    </section>
+    <div class="traveller">
+      <button class="robot interactive" id="robot" aria-label="Open meeting in Buddy">
+        <canvas id="character-canvas" width="400" height="500" hidden aria-label="Animated robot companion"></canvas>
+        <svg viewBox="0 0 240 270" role="img" aria-label="Cream robot with green eyes, arms and walking legs">
+          <defs>
+            <linearGradient id="shell" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#f4f8e9"/><stop offset=".48" stop-color="#dce9cb"/><stop offset="1" stop-color="#93af98"/></linearGradient>
+            <linearGradient id="limb" x1="0" x2="1" y2=".8"><stop stop-color="#e9f2da"/><stop offset="1" stop-color="#a7bea0"/></linearGradient>
+            <radialGradient id="face"><stop stop-color="#203d32"/><stop offset="1" stop-color="#0d241e"/></radialGradient>
+            <linearGradient id="glass" x2="0" y2="1"><stop stop-color="#567364" stop-opacity=".55"/><stop offset="1" stop-color="#16352b" stop-opacity="0"/></linearGradient>
+            <filter id="glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="3"/></filter>
+            <linearGradient id="water-glass" x2="1" y2=".2"><stop stop-color="#e6fcff" stop-opacity=".8"/><stop offset=".4" stop-color="#bce8ec" stop-opacity=".25"/><stop offset="1" stop-color="#e5fdff" stop-opacity=".75"/></linearGradient>
+            <linearGradient id="water-fill" x2="0" y2="1"><stop stop-color="#a1e7ee"/><stop offset="1" stop-color="#419cae"/></linearGradient>
+            <linearGradient id="notebook-cover" x2="1" y2="1"><stop stop-color="#648778"/><stop offset="1" stop-color="#2a4c3e"/></linearGradient>
+            <clipPath id="water-inside"><path d="M17 130H44L40 170Q30 174 21 170Z"/></clipPath>
+          </defs>
+          <ellipse class="shadow" cx="120" cy="255" rx="61" ry="8" fill="#0a2119" opacity=".17"/>
+          <g class="leg leg-left">
+            <rect x="89" y="202" width="20" height="23" rx="8" fill="url(#limb)"/>
+            <circle cx="99" cy="225" r="8" fill="#789483"/>
+            <rect x="90" y="224" width="18" height="18" rx="7" fill="url(#limb)"/>
+            <path d="M90 237H106Q111 238 111 245V250H80Q78 243 90 237Z" fill="url(#shell)"/>
+            <path d="M81 250H110" stroke="#769385" stroke-width="3" stroke-linecap="round"/>
+          </g>
+          <g class="leg leg-right">
+            <rect x="135" y="202" width="20" height="23" rx="8" fill="url(#limb)"/>
+            <circle cx="145" cy="225" r="8" fill="#789483"/>
+            <rect x="136" y="224" width="18" height="18" rx="7" fill="url(#limb)"/>
+            <path d="M138 237H153Q164 243 163 250H132V245Q132 238 138 237Z" fill="url(#shell)"/>
+            <path d="M133 250H162" stroke="#769385" stroke-width="3" stroke-linecap="round"/>
+          </g>
+          <g class="upper-body">
+            <g class="arm arm-left empty-arm-left">
+              <circle cx="77" cy="154" r="10" fill="#668375"/>
+              <path d="M77 154Q66 164 64 179" fill="none" stroke="url(#limb)" stroke-width="17" stroke-linecap="round"/>
+              <circle cx="64" cy="179" r="7" fill="#789483"/>
+              <path d="M64 179L61 196" fill="none" stroke="url(#limb)" stroke-width="15" stroke-linecap="round"/>
+              <path d="M54 194Q61 190 68 195L69 201Q68 206 65 204V211Q62 215 61 211Q57 215 56 211Q52 211 53 206Z" fill="url(#shell)"/>
+              <path d="M57 204V210M61 204V211M65 199V203" stroke="#8fae95" stroke-width="1.2" stroke-linecap="round" fill="none"/>
+            </g>
+
+            <rect x="105" y="125" width="31" height="21" rx="8" fill="#617d6b"/>
+            <path d="M80 149 Q81 136 98 136 H144 Q161 137 163 153 L159 196 Q156 213 141 215 H102 Q84 212 82 197Z" fill="url(#shell)" stroke="#ecf4df" stroke-opacity=".5"/>
+            <rect x="95" y="156" width="52" height="35" rx="14" fill="#b6cdaa"/>
+            <circle cx="121" cy="172" r="10" fill="#355a48"/><path d="M121 165 v7 m-5 -4 a8 8 0 1 0 10 0" fill="none" stroke="#d2ffa9" stroke-width="2.5" stroke-linecap="round"/>
+            <g class="head">
+              <rect x="46" y="21" width="150" height="117" rx="48" fill="url(#shell)" stroke="#f0f5df" stroke-opacity=".65" stroke-width="1.5"/>
+              <path d="M61 61 Q66 29 103 28 H144" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="3" stroke-linecap="round"/>
+              <rect x="59" y="49" width="124" height="77" rx="30" fill="url(#face)"/>
+              <rect x="64" y="53" width="114" height="38" rx="26" fill="url(#glass)"/>
+              <g class="eyes"><rect x="83" y="77" width="15" height="15" rx="6" fill="#bfff98" filter="url(#glow)"/><rect x="143" y="77" width="15" height="15" rx="6" fill="#bfff98" filter="url(#glow)"/><rect x="85" y="79" width="11" height="11" rx="4" fill="#d3ffb3"/><rect x="145" y="79" width="11" height="11" rx="4" fill="#d3ffb3"/></g>
+              <path d="M112 103 Q121 111 130 103" fill="none" stroke="#d2f7c0" stroke-width="2" stroke-linecap="round"/>
+            </g>
+            <!-- A bent carrying arm supports the prop; the rounded grip draws over its edge. -->
+            <g class="carrying-arm">
+              <circle cx="79" cy="155" r="12" fill="url(#shell)"/>
+              <g class="carry-lift">
+                <path d="M79 155Q70 162 64 177Q57 181 43 171" fill="none" stroke="url(#limb)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+                <g class="held-prop">
+                  <g class="prop-water">
+                    <path d="M15 129Q30 125 46 129L42 173Q30 179 19 173Z" fill="url(#water-glass)" stroke="#d9f5ee" stroke-width="1.5"/>
+                    <g clip-path="url(#water-inside)">
+                      <g class="water-surface">
+                        <path d="M9 147Q20 144 30 147T51 147V180H9Z" fill="url(#water-fill)"/>
+                        <ellipse cx="30" cy="147" rx="18" ry="3" fill="#c4f6f5" opacity=".8"/>
+                      </g>
+                    </g>
+                    <ellipse cx="30.5" cy="129" rx="15.5" ry="3" fill="none" stroke="#efffff" stroke-width="1.5"/>
+                    <path d="M20 136L23 166" stroke="#fff" stroke-opacity=".75" stroke-width="2.5" stroke-linecap="round"/>
+                    <path d="M24 172Q30 174 37 172" fill="none" stroke="#d0f7f5" stroke-width="1.5"/>
+                  </g>
+                  <g class="prop-notebook">
+                    <rect x="10" y="123" width="42" height="55" rx="5" fill="#243c32" opacity=".2" transform="translate(2 2)"/>
+                    <rect x="10" y="122" width="42" height="55" rx="5" fill="url(#notebook-cover)"/>
+                    <path d="M16 169H49V174H17Q13 172 16 169" fill="#f3efd9"/>
+                    <path d="M18 171H48" stroke="#c9c9ac" stroke-width=".8"/>
+                    <rect x="10" y="122" width="6" height="50" rx="3" fill="#2b4b3c"/>
+                    <path d="M17 126V166" stroke="#a7c6a2" stroke-opacity=".45"/>
+                    <rect x="23" y="134" width="21" height="16" rx="3" fill="#ecf1d6"/>
+                    <path d="M28 140H39M28 144H35" stroke="#6c886d" stroke-width="1.5" stroke-linecap="round"/>
+                    <path class="notebook-ribbon" d="M38 166V182L42 179L46 182V166" fill="#d7b87c"/>
+                  </g>
+                  <ellipse cx="45" cy="169" rx="9" ry="11" transform="rotate(-22 45 169)" fill="url(#shell)"/>
+                </g>
+              </g>
+            </g>
+            <!-- The fixed shoulder overlaps the torso; both arm segments meet at the elbow. -->
+            <circle cx="158" cy="154" r="10" fill="url(#shell)"/>
+            <g class="arm arm-right">
+              <path d="M158 154 Q170 161 176 180" fill="none" stroke="url(#limb)" stroke-width="17" stroke-linecap="round"/>
+              <circle cx="176" cy="180" r="7" fill="#789483"/>
+              <g class="forearm-right">
+                <path d="M176 180 Q181 189 182 198" fill="none" stroke="url(#limb)" stroke-width="15" stroke-linecap="round"/>
+                <path d="M175 196Q182 192 189 197L190 208Q190 213 186 212Q185 216 182 212Q179 216 178 211V205Q174 208 173 204Z" fill="url(#shell)"/>
+                <path d="M182 205V211M186 204V211M177 200L178 205" stroke="#8fae95" stroke-width="1.2" stroke-linecap="round" fill="none"/>
+              </g>
+            </g>
+          </g>
+        </svg>
+      </button>
+    </div>
+  </main>
+  <script src="companion-characters.js"></script>
+  <script src="companion-renderer.js"></script>
+  <script src="companion-talk.js"></script>
+</body>
+</html>

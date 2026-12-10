@@ -1,0 +1,16 @@
+{
+  "name": "meeting-notetaker-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Joins a meeting as a guest participant and streams its audio to an ingest API.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "avatar:preview": "node src/avatar/preview.js",
+    "avatar:test": "node --test src/avatar/expression.test.js src/avatar/virtual-camera.test.js"
+  },
+  "dependencies": {
+    "playwright-core": "1.49.0"
+  }
+}

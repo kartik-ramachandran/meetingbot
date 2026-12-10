@@ -1,0 +1,334 @@
+// Live conversation through Azure OpenAI Realtime.
+//
+// The bot streams the meeting's audio here as it plays, and this passes it to
+// a realtime voice model that hears it directly and answers out loud. Nothing
+// waits on a transcript: the model starts speaking well under a second after
+// the speaker stops. Transcription carries on separately, in the background,
+// for the transcript and the notes.
+//
+// The relay sits in the server rather than the bot so the Azure key never
+// enters the bot's container; the bot holds only its per-meeting token.
+//
+//   bot → server   binary frames: PCM16, 24 kHz, mono (the meeting as heard)
+//                  text frames:   {"type":"room",people,talking}: who is there, who is highlighted
+//   server → bot   binary frames: PCM16, 24 kHz, mono (the bot's voice)
+//                  text frames:   {"type":"interrupt"} when someone talks over it,
+//                                 {"type":"leave"} when someone tells it to go
+
+import { WebSocketServer, WebSocket } from 'ws'
+import { appendFile } from 'node:fs/promises'
+import path from 'node:path'
+import * as store from './store.js'
+import { readAttendees, saveRequests, screens, writeRecap } from './pipeline.js'
+import { notesForChat } from './bot-api.js'
+import { startTasks } from './tasks.js'
+import { LiveRoom, whoIsHere } from './live-room.js'
+import * as settings from './settings.js'
+import { LIVE_WORK_HERE } from './config.js'
+
+const env = process.env
+
+export function realtimeConfigured() {
+  return Boolean(env.AZURE_REALTIME_ENDPOINT && env.AZURE_REALTIME_API_KEY && env.AZURE_REALTIME_DEPLOYMENT)
+}
+
+/** Configured, and not switched off in Settings. */
+export function useRealtime() {
+  return realtimeConfigured() && settings.get().realtime !== false
+}
+
+export const REALTIME_VOICE = env.AZURE_REALTIME_VOICE || 'marin'
+
+// Every pause, the model re-reads the conversation so far, and that is billed.
+// "Last 5 minutes" forgets older turns, which roughly halves the cost; the
+// transcript and the notes still cover the whole meeting.
+const MEMORY_MS = { '5m': 5 * 60 * 1000 }
+
+function instructions(botName, people) {
+  return `You are "${botName}", an AI notetaker listening in a live meeting. You hear everything that is said.
+
+${whoIsHere(people)}
+
+Only speak when someone speaks TO you. The meeting audio clips the start of what people say, so your name usually arrives garbled at the start of a sentence (for "${botName}" you may hear something like "wanted to take", "no taker" or a half-word). Treat a garbled opening like that as your name when the rest is clearly said to you: a question for you, or "action item …", "note that …", "remind us …".
+
+If what was just said was not addressed to you — people talking to each other, or talking about you — call stay_silent and say nothing at all. When unsure, stay silent.
+
+When addressed:
+- To record something (a note, decision, action item, reminder): call record_note, then confirm in a few words, e.g. "Noted: Priya sends the recap by Friday."
+- To give a recap or summary of the meeting so far: call post_recap, then say in a few words that you have posted it in the chat.
+- To do a piece of work that needs more than a quick spoken answer (draft, write up, plan, outline, compare, put together a list or a timeline): call start_task with the whole request, then say in a few words that you are on it and will post it in the chat. Never try to say the work itself out loud.
+- To answer a question: answer from what has been said in the meeting. If you do not know, say so briefly. Never invent facts, names or dates.
+- To a greeting: greet them back briefly.
+- To being told to go ("you can leave", "leave the meeting", "stop recording", "that's all, bye ${botName}"): call leave_meeting. You can leave by yourself; never say that you cannot. Only when they clearly mean you: not when people say goodbye to each other, and not "leave a note".
+
+Speak in one or two short sentences, warm and plain. No lists.`
+}
+
+const TOOLS = [
+  {
+    type: 'function', name: 'post_recap',
+    description: 'Post a recap of the meeting so far (summary, decisions, action items) in the meeting chat. Use when someone asks you for a recap or summary.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    type: 'function', name: 'start_task',
+    description: 'Start a piece of work someone asked you to do that needs more than a quick spoken answer: draft, write up, plan, outline, compare, or put together a list or a timeline. It runs in the background and is posted in the meeting chat when done. If it returns started: false, say you are already on it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        request: { type: 'string', description: 'What to produce, about what, with any details or constraints they gave, in one or two clean sentences.' },
+      },
+      required: ['request'],
+    },
+  },
+  {
+    type: 'function', name: 'leave_meeting',
+    description: 'Leave the meeting and stop recording. Call when someone tells you to leave, go, or stop recording.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    type: 'function', name: 'stay_silent',
+    description: 'Call when what was just said was not addressed to you. Then say nothing.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    type: 'function', name: 'record_note',
+    description: 'Record something someone asked you to note: an action item, a decision, or a note.',
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['action', 'decision', 'note'] },
+        text: { type: 'string', description: 'The note, as one clean line.' },
+        owner: { type: 'string', description: 'Who is responsible, if said.' },
+        due: { type: 'string', description: 'When it is due, if said.' },
+      },
+      required: ['kind', 'text'],
+    },
+  },
+]
+
+/** One bot's conversation: its socket, and the realtime session behind it. */
+async function converse(meetingId, bot) {
+  const rec = store.cached(meetingId)
+  const botName = rec?.botName || 'Buddy'
+  const dir = store.meetingDir(meetingId)
+  const url = `${env.AZURE_REALTIME_ENDPOINT.replace(/^http/, 'ws').replace(/\/+$/, '')}/openai/v1/realtime?model=${encodeURIComponent(env.AZURE_REALTIME_DEPLOYMENT)}`
+
+  let model = null
+  let greeted = false
+  const room = new LiveRoom(botName)
+  let items = []                 // conversation items, oldest first, for the memory limit
+  let stoppedAt = 0
+  let firstAudio = null
+  const toModel = o => model?.readyState === WebSocket.OPEN && model.send(JSON.stringify(o))
+
+  // Context, not a turn: the model does not answer it, but knows whose voice
+  // comes next. Sent while they are still talking, so it costs no time.
+  const tellSpeaker = name => name && toModel({ type: 'conversation.item.create', item: { type: 'message', role: 'system',
+    content: [{ type: 'input_text', text: `Talking now: "${name}"` }] } })
+
+  // Told to go: once the goodbye has been heard, or in five seconds regardless.
+  let going = false, gone = false
+  const goNow = () => {
+    if (gone || bot.readyState !== WebSocket.OPEN) return
+    gone = true
+    bot.send(JSON.stringify({ type: 'leave' }))
+  }
+
+  function connect() {
+    model = new WebSocket(url, { headers: { 'api-key': env.AZURE_REALTIME_API_KEY } })
+
+    model.on('open', async () => {
+      // In the lobby nobody has been seen yet; the bot sends who is there once in.
+      if (!room.people.length) room.people = room.names(await readAttendees(meetingId))
+      toModel({
+        type: 'session.update',
+        session: {
+          type: 'realtime',
+          instructions: instructions(botName, room.people),
+          output_modalities: ['audio'],
+          audio: {
+            input: {
+              format: { type: 'audio/pcm', rate: 24000 },
+              turn_detection: { type: 'server_vad', threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 500, create_response: true, interrupt_response: true },
+            },
+            output: { format: { type: 'audio/pcm', rate: 24000 }, voice: REALTIME_VOICE },
+          },
+          tools: TOOLS,
+          tool_choice: 'auto',
+        },
+      })
+      room.restart()
+      tellSpeaker(room.announce())
+      console.log(`[rt]    ${meetingId} connected to ${env.AZURE_REALTIME_DEPLOYMENT}`)
+    })
+
+    model.on('message', async raw => {
+      const e = JSON.parse(raw)
+      switch (e.type) {
+        case 'session.updated':
+          // Say hello once, as soon as the conversation is live. That is while
+          // the bot is still in the lobby: it holds the audio and plays it the
+          // moment it is let in, so the hello is not late.
+          if (!greeted) {
+            greeted = true
+            toModel({ type: 'response.create', response: { instructions: 'Say only the single word "Hi", warmly. Nothing else.' } })
+          }
+          break
+        case 'input_audio_buffer.speech_started':
+          // Someone is talking: stop speaking over them.
+          if (bot.readyState === WebSocket.OPEN) bot.send(JSON.stringify({ type: 'interrupt' }))
+          break
+        case 'input_audio_buffer.speech_stopped': {
+          stoppedAt = Date.now()
+          firstAudio = null
+          // Forget what is older than the memory limit, if one is set.
+          const keep = MEMORY_MS[settings.get().realtimeMemory]
+          if (keep) {
+            const cutoff = Date.now() - keep
+            const old = items.filter(i => i.at < cutoff)
+            items = items.filter(i => i.at >= cutoff)
+            for (const i of old) toModel({ type: 'conversation.item.delete', item_id: i.id })
+          }
+          break
+        }
+        case 'conversation.item.added':
+        case 'conversation.item.created':
+          if (e.item?.id && !items.some(i => i.id === e.item.id)) items.push({ id: e.item.id, at: Date.now() })
+          break
+        case 'response.output_audio.delta':
+          if (firstAudio === null) {
+            firstAudio = Date.now()
+            if (stoppedAt) console.log(`[rt]    ${meetingId} voice started ${firstAudio - stoppedAt}ms after the speaker stopped`)
+          }
+          if (bot.readyState === WebSocket.OPEN) bot.send(Buffer.from(e.delta, 'base64'))
+          break
+        case 'response.output_audio_transcript.done': {
+          const reply = (e.transcript || '').trim()
+          if (going) setTimeout(goNow, 1500)      // it is still being played
+          if (!reply) break
+          const entry = {
+            at: new Date().toISOString(),
+            heard: stoppedAt ? '(spoken to the bot)' : '(joined the meeting)',
+            reply,
+            voice: `realtime:${REALTIME_VOICE}`,
+            ...(stoppedAt && firstAudio ? { timing: { firstVoiceMs: firstAudio - stoppedAt, provider: 'azure-realtime' } } : {}),
+          }
+          await appendFile(path.join(dir, 'conversation.jsonl'), JSON.stringify(entry) + '\n').catch(() => {})
+          if (stoppedAt) await appendFile(path.join(dir, 'transcript.txt'), `[${botName} replied: ${reply}]\n`).catch(() => {})
+          console.log(`[rt]    ${meetingId} said "${reply.slice(0, 100)}"`)
+          break
+        }
+        case 'response.function_call_arguments.done': {
+          if (e.name === 'record_note') {
+            let note = {}
+            try { note = JSON.parse(e.arguments || '{}') } catch { /* ignore */ }
+            const fresh = await saveRequests(meetingId, [{
+              kind: ['action', 'decision', 'note'].includes(note.kind) ? note.kind : 'note',
+              text: String(note.text || '').slice(0, 500),
+              owner: note.owner || null, due: note.due || null, quote: '',
+            }].filter(r => r.text), 0)
+            console.log(`[rt]    ${meetingId} noted ${fresh.length ? `"${note.text}"` : '(already had it)'}`)
+            // Hand back the result, then let it confirm out loud.
+            toModel({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: e.call_id, output: JSON.stringify({ saved: true }) } })
+            toModel({ type: 'response.create' })
+          }
+          if (e.name === 'post_recap') {
+            // Written from the meeting so far, then posted by the bot in the chat.
+            const text = await writeRecap(meetingId).catch(err => { console.error(`[rt]    ${meetingId} recap failed: ${err.message}`); return null })
+            if (text && bot.readyState === WebSocket.OPEN) bot.send(JSON.stringify({ type: 'post', text: notesForChat(text, botName, { soFar: true }) }))
+            console.log(`[rt]    ${meetingId} ${text ? 'recap sent to the chat' : 'no recap to post'}`)
+            toModel({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: e.call_id, output: JSON.stringify({ posted: Boolean(text) }) } })
+            toModel({ type: 'response.create' })
+          }
+          if (e.name === 'start_task') {
+            // Work that takes minutes: started here, posted in the chat when
+            // done (tasks.js). The model only says it is on it.
+            let args = {}
+            try { args = JSON.parse(e.arguments || '{}') } catch { /* ignore */ }
+            const request = String(args.request || '').trim()
+            const started = request
+              ? await startTasks(meetingId, [{ text: request }], { from: 'voice' }).catch(err => { console.error(`[rt]    ${meetingId} could not start a task: ${err.message}`); return [] })
+              : []
+            console.log(`[rt]    ${meetingId} ${started.length ? `started ${started[0].id}: "${request.slice(0, 80)}"` : 'started no task (a repeat, the limit, or switched off)'}`)
+            toModel({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: e.call_id, output: JSON.stringify({ started: started.length > 0 }) } })
+            toModel({ type: 'response.create' })
+          }
+          if (e.name === 'leave_meeting' && !going) {
+            going = true
+            console.log(`[rt]    ${meetingId} was told to leave`)
+            toModel({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: e.call_id, output: JSON.stringify({ leaving: true }) } })
+            toModel({ type: 'response.create', response: { instructions: 'Say a goodbye of two to four words, such as "Okay, bye!". Nothing else.', tool_choice: 'none' } })
+            setTimeout(goNow, 5000)
+          }
+          // stay_silent needs nothing: silence is the answer.
+          break
+        }
+        case 'error':
+          // Deleting an item the service already dropped is harmless.
+          if (/item.*not found|does not exist/i.test(e.error?.message || '')) break
+          console.error(`[rt]    ${meetingId} error: ${e.error?.message || JSON.stringify(e.error)}`)
+          break
+      }
+    })
+
+    model.on('close', (code) => {
+      // Sessions have a time limit; while the bot is still here, carry on.
+      if (bot.readyState === WebSocket.OPEN) {
+        console.log(`[rt]    ${meetingId} session closed (${code}); reconnecting`)
+        setTimeout(connect, 1000)
+      }
+    })
+    model.on('error', err => console.error(`[rt]    ${meetingId} socket error: ${err.message}`))
+  }
+
+  connect()
+
+  // The model cannot see the meeting: when the shared screen changes, tell it
+  // what is on it, so "what's this slide about?" has an answer. Said as
+  // context, not a turn: it does not answer this.
+  const onScreen = (id, text) => {
+    if (id !== meetingId) return
+    toModel({ type: 'conversation.item.create', item: { type: 'message', role: 'system',
+      content: [{ type: 'input_text', text: `The screen being shared in the meeting now shows:
+${text}` }] } })
+  }
+  screens.on('seen', onScreen)
+
+  bot.on('message', (data, isBinary) => {
+    if (isBinary) { toModel({ type: 'input_audio_buffer.append', audio: Buffer.from(data).toString('base64') }); return }
+    let message = null
+    try { message = JSON.parse(data.toString()) } catch { return }
+    if (message?.type !== 'room') return
+    const { people, speaker } = room.look(message)
+    if (people) {
+      toModel({ type: 'session.update', session: { type: 'realtime', instructions: instructions(botName, people) } })
+      console.log(`[rt]    ${meetingId} in the meeting: ${people.join(', ') || 'nobody else'}`)
+    }
+    tellSpeaker(speaker)
+  })
+  bot.on('close', () => {
+    console.log(`[rt]    ${meetingId} bot disconnected`)
+    screens.off('seen', onScreen)
+    model?.close()
+  })
+}
+
+/**
+ * Accept bots' live-audio connections on this HTTP server:
+ *   GET /api/meetings/bot/:id/live?token=… (WebSocket upgrade)
+ */
+export function attachRealtime(server) {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 })
+  server.on('upgrade', async (req, socket, head) => {
+    const url = new URL(req.url, 'http://x')
+    const m = /^\/api\/meetings\/bot\/([^/]+)\/live$/.exec(url.pathname)
+    // Hosted, bots talk to their own meeting runner, never the web app.
+    const rec = LIVE_WORK_HERE && m && store.ID_PATTERN.test(m[1]) ? await store.get(m[1]).catch(() => null) : null
+    if (!rec || url.searchParams.get('token') !== rec.token || !rec.talk || !useRealtime()) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
+      return socket.destroy()
+    }
+    wss.handleUpgrade(req, socket, head, ws => converse(rec.id, ws))
+  })
+}

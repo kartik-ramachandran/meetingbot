@@ -1,0 +1,1740 @@
+// Buddy web app. No framework and no build step: two views (the home
+// page and one meeting), rendered from the server's JSON and refreshed by
+// polling while a bot is at work.
+//
+// Everything that came from a meeting — names, transcript, summary — is put on
+// the page as text nodes, never as HTML.
+
+const PLATFORMS = {
+  google: { name: 'Google Meet', short: 'Meet', icon: 'meet' },
+  microsoft: { name: 'Microsoft Teams', short: 'Teams', icon: 'teams' },
+  zoom: { name: 'Zoom', short: 'Zoom', icon: 'zoom' },
+}
+
+// Plain-language status: what it means, what (if anything) the user should do.
+const STATUS = {
+  scheduled: { label: 'Scheduled', tone: '', step: -1,
+    guide: 'It will join at the time below. Someone in the meeting will need to let it in from the lobby.' },
+  starting: { label: 'Starting up', tone: 'wait', step: 0,
+    guide: 'Buddy is getting ready. This takes a few seconds.' },
+  joining: { label: 'Waiting to be let in', tone: 'wait', step: 1,
+    guide: 'Look in your meeting for someone waiting in the lobby, and click Admit or Let in. It will wait about 5 minutes.' },
+  recording: { label: 'Recording', tone: 'live', step: 2,
+    guide: 'Buddy is in the meeting and listening. The transcript fills in as people talk. It leaves by itself when the meeting ends.' },
+  summarising: { label: 'Writing the notes', tone: 'wait', step: 3,
+    guide: 'The meeting has ended. The summary will appear here in a minute or two.' },
+  done: { label: 'Notes ready', tone: 'ok', step: 4, guide: '' },
+  failed: { label: 'Didn’t work', tone: 'bad', step: -1, guide: '' },
+  cancelled: { label: 'Cancelled', tone: '', step: -1, guide: 'You stopped Buddy before it recorded anything.' },
+}
+const NOT_LET_IN = { label: 'Not let in', tone: 'bad', step: -1, guide: '' }
+const statusOf = m => (m.status === 'failed' && m.notLetIn ? NOT_LET_IN : STATUS[m.status] || STATUS.failed)
+const ACTIVE = new Set(['scheduled', 'starting', 'joining', 'recording', 'summarising'])
+const STEPS = ['Sent', 'Let in', 'Recording', 'Notes ready']
+
+const view = document.getElementById('view')
+const notices = document.getElementById('notices')
+let pollTimer = null
+let renderToken = 0
+
+// ---------------------------------------------------------------------------
+// Small helpers
+
+/** Create an element. Children may be strings (added as text) or nodes. */
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag)
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value == null || value === false) continue
+    if (key.startsWith('on')) el.addEventListener(key.slice(2), value)
+    else if (key === 'class') el.className = value
+    else el.setAttribute(key, value === true ? '' : value)
+  }
+  for (const child of children.flat()) {
+    if (child == null || child === false) continue
+    el.append(child instanceof Node ? child : String(child))
+  }
+  return el
+}
+
+/**
+ * A Phosphor icon (vendored in icons.js), drawn in the current text colour.
+ * The SVG content is our own static file, never data from a meeting.
+ */
+function icon(name, cls = '') {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 256 256')
+  svg.setAttribute('fill', 'currentColor')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('class', `icon ${cls}`.trim())
+  svg.innerHTML = (typeof ICONS !== 'undefined' && ICONS[name]) || ''
+  return svg
+}
+
+// Icons named in the page's own markup: <span data-icon="…">.
+for (const el of document.querySelectorAll('[data-icon]')) el.replaceWith(icon(el.dataset.icon, el.className))
+
+/**
+ * An (i) button with an explanation that shows on hover, on keyboard focus,
+ * or on a tap — tapping is the only way on a phone. It often sits inside a
+ * <label>, so its clicks must not also tick the box the label belongs to.
+ */
+let infoCount = 0
+function info(text, name = 'this option') {
+  const id = `info-${++infoCount}`
+  const pop = h('span', { class: 'info-pop', role: 'tooltip', id, hidden: true }, text)
+  const btn = h('button', { type: 'button', class: 'info-btn', 'aria-label': `About ${name}`, 'aria-describedby': id, 'aria-expanded': 'false' }, icon('info'))
+  let pinned = false
+  const show = on => {
+    pop.hidden = !on
+    btn.setAttribute('aria-expanded', String(on))
+    if (!on) return
+    // Keep the box on screen: on a phone, a box opening beside a button near
+    // the right edge would otherwise push the whole page sideways.
+    const r = btn.getBoundingClientRect()
+    const width = Math.min(340, window.innerWidth - 32)
+    pop.style.width = `${width}px`
+    pop.style.left = `${Math.max(16, Math.min(r.left - 12, window.innerWidth - width - 16))}px`
+    pop.style.top = `${r.bottom + 8}px`
+  }
+  // It is positioned against the window, so it must not stay open while the page moves under it.
+  window.addEventListener('scroll', () => { if (!pop.hidden) { pinned = false; show(false) } }, { passive: true })
+  btn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); pinned = !pinned; show(pinned) })
+  btn.addEventListener('mouseenter', () => show(true))
+  btn.addEventListener('mouseleave', () => { if (!pinned) show(false) })
+  btn.addEventListener('focus', () => show(true))
+  btn.addEventListener('blur', () => { pinned = false; show(false) })
+  btn.addEventListener('keydown', e => { if (e.key === 'Escape') { pinned = false; show(false) } })
+  return h('span', { class: 'info' }, btn, pop)
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
+  })
+  if (res.status === 204) return null
+  const type = res.headers.get('content-type') || ''
+  const body = type.includes('json') ? await res.json() : await res.text()
+  // Signed out (the session ran out, or someone signed out in another tab).
+  if (res.status === 401 && path.startsWith('/api/app/') && authState?.signedIn) { authState = null; route() }
+  if (!res.ok) throw Object.assign(new Error(body?.error || `Something went wrong (${res.status}).`), { consent: Boolean(body?.consent) })
+  return body
+}
+
+function when(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const today = new Date()
+  const sameDay = d.toDateString() === today.toDateString()
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  if (sameDay) return `Today, ${time}`
+  return `${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`
+}
+
+function duration(fromIso, toIso) {
+  if (!fromIso) return ''
+  const mins = Math.max(0, Math.round((new Date(toIso || Date.now()) - new Date(fromIso)) / 60000))
+  if (mins < 1) return 'under a minute'
+  if (mins < 60) return `${mins} min`
+  return `${Math.floor(mins / 60)} h ${mins % 60} min`
+}
+
+function pill(m) {
+  const s = statusOf(m)
+  return h('span', { class: `pill ${s.tone}` }, icon(m.status in STATUS ? m.status : 'info'), s.label)
+}
+
+function toast(message) {
+  const el = h('div', { class: 'toast', role: 'status' }, message)
+  document.body.append(el)
+  setTimeout(() => el.remove(), 2500)
+}
+
+function schedule(fn, ms) {
+  clearTimeout(pollTimer)
+  pollTimer = setTimeout(fn, ms)
+}
+
+/**
+ * Just enough markdown for the summaries: headings, bullet and numbered lists,
+ * bold, italics and paragraphs. Built as DOM nodes, so nothing in the text can
+ * become markup.
+ */
+function markdown(text) {
+  const root = h('div', { class: 'notes' })
+  let list = null
+  let para = []
+
+  const inline = (line) => {
+    const out = []
+    const re = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*\s][^*]*\*|_[^_\s][^_]*_)/g
+    let last = 0
+    for (const m of line.matchAll(re)) {
+      if (m.index > last) out.push(line.slice(last, m.index))
+      const t = m[0]
+      const bold = t.startsWith('**') || t.startsWith('__')
+      out.push(h(bold ? 'strong' : 'em', {}, bold ? t.slice(2, -2) : t.slice(1, -1)))
+      last = m.index + t.length
+    }
+    if (last < line.length) out.push(line.slice(last))
+    return out
+  }
+  const flushPara = () => { if (para.length) root.append(h('p', {}, inline(para.join(' ')))); para = [] }
+  const closeList = () => { list = null }
+
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trimEnd()
+    let m
+    if (!line.trim()) { flushPara(); closeList(); continue }
+    if ((m = /^#{1,6}\s+(.*)$/.exec(line))) {
+      flushPara(); closeList()
+      root.append(h('h2', {}, inline(m[1])))
+    } else if ((m = /^\s*[-*•]\s+(.*)$/.exec(line))) {
+      flushPara()
+      if (!list || list.tagName !== 'UL') { list = h('ul'); root.append(list) }
+      list.append(h('li', {}, inline(m[1])))
+    } else if ((m = /^\s*\d+[.)]\s+(.*)$/.exec(line))) {
+      flushPara()
+      if (!list || list.tagName !== 'OL') { list = h('ol'); root.append(list) }
+      list.append(h('li', {}, inline(m[1])))
+    } else {
+      closeList()
+      para.push(line.trim())
+    }
+  }
+  flushPara()
+  return root
+}
+
+function download(filename, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+  const a = h('a', { href: url, download: filename })
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+// ---------------------------------------------------------------------------
+// Readiness notices, shown on every page
+
+async function refreshNotices() {
+  let s
+  try { s = await api('/api/app/status') } catch { return }
+  notices.replaceChildren()
+  if (s.launcher === 'process') {
+    if (!s.dockerRunning) notices.append(h('div', { class: 'alert bad', role: 'alert' },
+      h('strong', {}, 'Buddy can’t join meetings on this computer.'),
+      'It joins through Microsoft Edge, which isn’t installed here.'))
+  } else if (s.launcher === 'queue') {
+    if (!s.dockerRunning) notices.append(h('div', { class: 'alert bad', role: 'alert' },
+      h('strong', {}, 'Buddy can’t join meetings right now.'),
+      'Its service can’t be reached. Try again in a few minutes; if it keeps happening, tell whoever runs Buddy.'))
+  } else if (!s.dockerRunning) {
+    notices.append(h('div', { class: 'alert bad', role: 'alert' },
+      h('strong', {}, 'Buddy can’t join meetings right now.'),
+      'The service it runs on (Docker) isn’t started on this computer. Ask whoever set this up to start Docker Desktop, then reload this page.'))
+  } else if (!s.imagePresent) {
+    notices.append(h('div', { class: 'alert bad', role: 'alert' },
+      h('strong', {}, 'Buddy hasn’t been installed yet.'),
+      'Whoever set this up needs to run the one-time setup (npm run setup in the server folder), then reload this page.'))
+  }
+  if (!s.transcription) {
+    notices.append(h('div', { class: 'alert warn' },
+      h('strong', {}, 'Transcripts are switched off.'),
+      'Meetings will be recorded, but there will be no transcript or notes until a speech-to-text service is set up.'))
+  } else if (!s.summary) {
+    notices.append(h('div', { class: 'alert warn' },
+      h('strong', {}, 'Summaries are switched off.'),
+      'You’ll get a full transcript, but no written summary or action items.'))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Home: send a notetaker, see your meetings
+
+/** Local "YYYY-MM-DDTHH:MM" for a datetime-local input. */
+function localInputValue(date) {
+  const d = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+  return d.toISOString().slice(0, 16)
+}
+
+let meetingRowCount = 0
+/**
+ * One meeting to send a notetaker to: its link, when to join, and whether the
+ * bot talks back there or only takes notes (for meetings you won't be in).
+ */
+function meetingEntry({ talkDefault, removable, onRemove, onChange, onJoinNow }) {
+  const n = ++meetingRowCount
+  const url = h('input', { id: `url-${n}`, type: 'url', required: true, autocomplete: 'off',
+    placeholder: 'Meeting link, or the meeting ID from the invite', 'aria-describedby': 'url-hint' })
+  // Passcodes are secrets: masked as typed, never shown back by the server.
+  const passcode = h('input', { id: `pass-${n}`, type: 'password', autocomplete: 'off', spellcheck: 'false',
+    placeholder: 'Passcode, if it has one', 'aria-label': 'Meeting passcode (optional)', maxlength: 64 })
+  // Join now sends Buddy straight away; Schedule for later asks when.
+  let mode = 'now'
+  const nowBtn = h('button', { type: 'button', class: 'when-btn join-now' }, icon('lightning'), 'Join now')
+  const laterBtn = h('button', { type: 'button', class: 'when-btn', 'aria-pressed': 'false' }, icon('scheduled'), 'Schedule for later')
+  const when = h('span', { class: 'when-toggle', role: 'group', 'aria-label': 'When should it join?' }, nowBtn, laterBtn)
+  const soon = new Date(Date.now() + 30 * 60000)
+  soon.setMinutes(soon.getMinutes() < 30 ? 30 : 60, 0, 0)
+  const at = h('input', { id: `at-${n}`, type: 'datetime-local', value: localInputValue(soon), min: localInputValue(new Date()), hidden: true, 'aria-label': 'Join at' })
+  const choose = m => {
+    mode = m
+    laterBtn.setAttribute('aria-pressed', String(m === 'later'))
+    at.hidden = m !== 'later'
+    if (!at.hidden) at.focus()
+    onChange?.()
+  }
+  nowBtn.addEventListener('click', () => { choose('now'); onJoinNow?.() })
+  laterBtn.addEventListener('click', () => choose('later'))
+  const talk = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Talk back', checked: talkDefault })
+  const remove = removable && h('button', { class: 'secondary small icon-only', type: 'button', 'aria-label': 'Remove this meeting' }, icon('remove'))
+  const row = h('fieldset', { class: 'meeting-entry' },
+    h('legend', { class: 'visually-hidden' }, `Meeting ${n}`),
+    h('div', { class: 'entry-top' },
+      h('span', { class: 'entry-link' }, icon('link'), url),
+      remove),
+    h('div', { class: 'entry-pass' }, icon('lock'), passcode,
+      info('Only needed when the meeting has one: Teams shows “Meeting ID” and “Passcode” in the invite; Zoom asks for a passcode when you join. If the link already contains it (Teams links often end in ?p=…), leave this empty. It is kept on the server just long enough to join, never shown again, and never written to the logs.', 'the passcode')),
+    h('div', { class: 'entry-options' },
+      h('span', { class: 'entry-when' }, when, at),
+      h('label', { class: 'check entry-talk' }, talk,
+        h('span', {}, 'Talk back', info('On: it answers out loud when someone says its name (about $3.90 per meeting-hour with realtime replies). Off: notes only. It listens, transcribes and writes the notes without speaking — best for meetings you won’t be in yourself (about $0.60 per meeting-hour).', 'talking back in this meeting')))))
+  if (remove) remove.addEventListener('click', () => { row.remove(); onRemove?.() })
+  return {
+    row, url,
+    later: () => mode === 'later',
+    value() {
+      const joinAt = mode === 'later' && at.value ? new Date(at.value).toISOString() : null
+      return { url: url.value.trim(), joinAt, talk: talk.checked, passcode: passcode.value.trim() || undefined }
+    },
+    check() {
+      if (!url.value.trim()) return 'Paste the meeting link first.'
+      if (mode === 'later') {
+        const t = new Date(at.value).getTime()
+        if (!at.value || Number.isNaN(t)) return 'Pick when it should join.'
+        if (t < Date.now() - 60000) return 'That join time has already passed.'
+      }
+      return null
+    },
+  }
+}
+
+function avatarPicker(name) {
+  let selected = 'robot'
+  const canvas = h('canvas', { width: 640, height: 360, role: 'img', 'aria-label': 'Selected bot avatar preview' })
+  const status = h('span', { class: 'hint', role: 'status' }, 'Robot companion selected')
+  const nod = h('button', { type: 'button', class: 'secondary small' }, icon('robot'), 'Preview nod')
+  const entrance = h('button', { type: 'button', class: 'secondary small' }, icon('robot'), 'Preview entrance')
+  const personality = h('button', { type: 'button', class: 'secondary small' }, icon('robot'), 'Preview personality')
+  const choices = [['robot', 'Robot', 'The original'], ['eve', 'EVE', 'Sleek & curious'], ['walle', 'WALL-E', 'Small robot, big heart'], ['spongebob', 'SpongeBob', 'Ready for anything'], ['alexa', 'Alexa-inspired', 'Glowing voice companion']]
+  const radios = choices.map(([value, label, description]) => {
+    const input = h('input', { type: 'radio', name: 'avatarStyle', value, checked: value === selected, 'aria-label': `${label} avatar` })
+    input.addEventListener('change', () => { if (input.checked) { selected = value; loadPortrait() } })
+    return h('label', { class: 'avatar-choice' }, input,
+      h('span', { class: `avatar-thumb avatar-thumb-${value}`, 'aria-hidden': 'true' },
+        h('canvas', { width: 240, height: 160, 'data-avatar-style': value })),
+      h('span', { class: 'avatar-choice-name' }, label), h('span', { class: 'avatar-choice-detail' }, description))
+  })
+  let current = {}, expression, draw
+  function loadPortrait() {
+    current = { style: selected }
+    status.textContent = `${choices.find(([value]) => value === selected)[1]} companion selected`
+  }
+  const field = h('fieldset', { class: 'field avatar-picker' },
+    h('legend', {}, 'Choose your companion'),
+    h('p', { class: 'hint' }, 'This is who everyone will see in the meeting.'),
+    h('div', { class: 'avatar-options' }, radios),
+    h('div', { class: 'avatar-preview' }, canvas),
+    h('div', { class: 'avatar-preview-actions' }, status, entrance, personality, nod),
+    h('p', { class: 'hint' }, 'Applies to all meetings sent together. Your voice choice stays in Settings.'))
+  Promise.all([import('/avatar/renderer.js'), import('/avatar/expression.js')]).then(async ([renderer, controller]) => {
+    draw = renderer.drawAvatar; expression = controller.createExpressionController()
+    for (const thumbnail of field.querySelectorAll('[data-avatar-style]')) {
+      const source = document.createElement('canvas'); source.width = 960; source.height = 540
+      draw(source, 0, '', true, {}, { style: thumbnail.dataset.avatarStyle })
+      thumbnail.getContext('2d').drawImage(source, 300, 80, 360, 390, 46, 0, 148, 160)
+    }
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    const start = performance.now()
+    // Preview stays still until requested; the meeting renderer animates continuously.
+    let previewUntil = 0, entranceStart = null, personalityStart = null
+    personality.onclick = () => { entranceStart = null; personalityStart = performance.now(); previewUntil = personalityStart + 32000 }
+    entrance.onclick = () => { personalityStart = null; entranceStart = performance.now(); previewUntil = entranceStart + 4000 }
+    nod.onclick = () => { personalityStart = null; entranceStart = null; expression.update({ acknowledge: true }); previewUntil = performance.now() + 1500 }
+    let previousName, previousAvatar, wasAnimating = false
+    const frame = now => {
+      if (!canvas.isConnected) return
+      const animating = now < previewUntil && !reduced.matches
+      if (animating || wasAnimating || previousName !== name.value || previousAvatar !== current) {
+        draw(canvas, animating ? (now - (personalityStart ?? entranceStart ?? start)) / 1000 : 0, name.value || 'Buddy', reduced.matches, expression.pose(), { ...current, entrance: animating && entranceStart !== null })
+        previousName = name.value; previousAvatar = current
+      }
+      wasAnimating = animating
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  }).catch(() => { status.textContent = 'Preview unavailable. Reload the page to try again.' })
+  return { field, value: () => selected }
+}
+
+function sendForm() {
+  const error = h('div', { class: 'alert bad', role: 'alert' })
+  const name = h('input', { id: 'bot-name', type: 'text', name: 'botName', value: 'Buddy', maxlength: 60 })
+  const avatar = avatarPicker(name)
+  const consent = h('input', { type: 'checkbox', name: 'consent', required: true })
+  consent.addEventListener('change', () => consent.closest('label')?.classList.remove('needs-attention'))
+  const button = h('button', { class: 'primary', type: 'submit' }, icon('send'), 'Send Buddy')
+  const add = h('button', { class: 'secondary small', type: 'button' }, icon('plus'), 'Add another meeting')
+  const list = h('div', { class: 'entries' })
+  const entries = []
+  let talkDefault = true
+  const label = () => {
+    const allLater = entries.length && entries.every(e => e.later())
+    const verb = allLater ? 'Schedule' : 'Send'
+    button.replaceChildren(icon(allLater ? 'scheduled' : 'send'), entries.length > 1 ? `${verb} Buddy to ${entries.length} meetings` : `${verb} Buddy`)
+  }
+  const addEntry = (removable) => {
+    const entry = meetingEntry({ talkDefault, removable, onRemove: () => { entries.splice(entries.indexOf(entry), 1); label() }, onChange: () => label(), onJoinNow: () => form.requestSubmit() })
+    entries.push(entry)
+    list.append(entry.row)
+    label()
+    return entry
+  }
+  addEntry(false)
+  add.addEventListener('click', () => { if (entries.length < 10) addEntry(true).url.focus() })
+  // Talking back is on for new rows when Settings has it on.
+  api('/api/app/settings').then(s => {
+    talkDefault = s.voice?.talk ?? true
+    for (const entry of entries) entry.row.querySelector('.entry-talk input').checked = talkDefault
+  }).catch(() => {})
+
+  const form = h('form', { class: 'card launch-card', id: 'send-meeting', novalidate: true },
+    h('div', { class: 'section-kicker' }, icon('send'), 'LET’S GET YOU SET UP'),
+    h('h2', {}, 'Give your meeting a plus-one.'),
+    h('p', { class: 'muted form-intro' }, 'Drop in a link. Your companion takes it from here.'),
+    h('div', { class: 'field' },
+      h('label', {}, 'Meeting links'),
+      list,
+      h('div', { class: 'hint', id: 'url-hint' }, 'Google Meet, Microsoft Teams or Zoom: paste the link, or for Teams and Zoom the meeting ID and passcode from the invite.'),
+      h('div', { class: 'row add-row' }, add)),
+    h('div', { class: 'field' },
+      h('label', { for: 'bot-name' }, 'Name people will see'),
+      name,
+      h('div', { class: 'hint' }, 'A simple name helps your companion recognise when someone speaks to it.')),
+    avatar.field,
+    h('label', { class: 'check' }, consent,
+      h('span', {}, h('strong', {}, 'Everyone in these meetings knows they will be recorded'))),
+    error,
+    h('div', { class: 'row' }, button),
+  )
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    error.replaceChildren()
+    for (const entry of entries) {
+      const problem = entry.check()
+      if (problem) { error.append(problem); entry.url.focus(); return }
+    }
+    if (!consent.checked) {
+      error.append('Tick the box to confirm everyone knows the meeting will be recorded, then press Join now again.')
+      consent.closest('label')?.classList.add('needs-attention')
+      consent.focus()
+      error.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      return
+    }
+    button.disabled = true
+    button.replaceChildren('Sending…')
+    const sent = [], failed = []
+    for (const entry of entries) {
+      try {
+        const rec = await api('/api/app/meetings', {
+          method: 'POST',
+          body: JSON.stringify({ ...entry.value(), botName: name.value.trim(), avatar: true, avatarStyle: avatar.value() }),
+        })
+        sent.push(rec)
+      } catch (err) {
+        failed.push(`${entry.url.value.trim().slice(0, 60)}: ${err.message}`)
+      }
+    }
+    button.disabled = false
+    label()
+    if (failed.length) error.append(`${failed.length} couldn’t be sent. `, ...failed.map(f => h('div', {}, f)))
+    if (sent.length === 1 && !failed.length) {
+      if (sent[0].shared) toast('Buddy is already in that meeting — showing it')
+      location.hash = `#/meetings/${sent[0].id}`
+      return
+    }
+    if (sent.length) {
+      const later = sent.filter(r => r.status === 'scheduled').length
+      toast(`Sent Buddy to ${sent.length} meeting${sent.length > 1 ? 's' : ''}${later ? ` (${later} scheduled)` : ''}`)
+      if (!failed.length) route()
+    }
+  })
+  return form
+}
+
+function meetingRow(m) {
+  const p = PLATFORMS[m.platform] || { name: 'Meeting', short: '?' }
+  let host = ''
+  try { host = new URL(m.url).host } catch { /* shown without */ }
+  return h('li', {},
+    h('a', { class: 'item', href: `#/meetings/${m.id}` },
+      h('span', { class: `plat ${m.platform}`, 'aria-hidden': 'true' }, icon(p.icon || 'meetings')),
+      h('span', { class: 'item-main' },
+        h('span', { class: 'item-title' }, `${p.name} · ${when(m.createdAt)}`),
+        h('span', { class: 'item-sub' }, m.status === 'scheduled' ? ` Joins ${when(m.joinAt)} · ${host}` : ` ${host}${m.talk === false ? ' · notes only' : ''}`)),
+      pill(m)))
+}
+
+async function renderHome(token) {
+  let meetings
+  try { meetings = await api('/api/app/meetings') } catch (e) { meetings = null }
+  if (token !== renderToken) return
+
+  const listCard = h('section', { class: 'card meetings-card', 'aria-labelledby': 'mine' },
+    h('div', { class: 'section-kicker' }, icon('meetings'), 'YOUR WORKSPACE'),
+    h('div', { class: 'list-heading' }, h('h2', { id: 'mine' }, 'Meetings, remembered.'),
+      meetings && h('span', { class: 'meeting-count', 'aria-label': `${meetings.length} meetings` }, meetings.length)))
+  if (!meetings) listCard.append(h('p', { class: 'alert bad' }, 'Couldn’t load your meetings. Is the server running?'))
+  else if (!meetings.length) listCard.append(h('div', { class: 'empty' },
+    h('div', { class: 'empty-art', 'aria-hidden': 'true' }, icon('notes')),
+    h('h3', {}, 'Good conversations start here.'),
+    h('p', {}, 'Your meetings and notes will collect here. Send Buddy to your first meeting to get started.')))
+  else listCard.append(h('ul', { class: 'list', tabindex: '0', 'aria-label': 'Your meetings' }, meetings.map(meetingRow)))
+
+  // Keep whatever the user was typing if this is only a refresh of the list.
+  const existingForm = view.querySelector('form')
+  if (existingForm) {
+    const scrollTop = view.querySelector('.meetings-card .list')?.scrollTop || 0
+    const listHadFocus = document.activeElement === view.querySelector('.meetings-card .list')
+    view.querySelector('section.card')?.replaceWith(listCard)
+    const list = listCard.querySelector('.list')
+    if (list) {
+      list.scrollTop = scrollTop
+      if (listHadFocus) list.focus({ preventScroll: true })
+    }
+  }
+  else view.replaceChildren(homeHero(), h('div', { class: 'home-grid' }, sendForm(), listCard))
+
+  if (meetings?.some(m => ACTIVE.has(m.status))) schedule(() => renderHome(token), 5000)
+}
+
+function homeHero() {
+  return h('section', { class: 'home-hero', 'aria-labelledby': 'welcome-title' },
+    h('div', { class: 'hero-copy' },
+      h('span', { class: 'eyebrow' }, h('span', { class: 'eyebrow-dot' }), 'A LITTLE HELP. A LOT MORE PRESENCE.'),
+      h('h1', { id: 'welcome-title' }, 'Be present.', h('br'), h('span', {}, 'We’ll take notes.')),
+      h('p', {}, 'For the ideas worth remembering. An AI companion that joins your meetings and turns the conversation into clear notes.'),
+      h('div', { class: 'platform-strip' }, h('span', {}, 'AT HOME ON'),
+        ...Object.values(PLATFORMS).map(p => h('span', { class: 'platform-label' }, icon(p.icon), p.short)))),
+    h('div', { class: 'companion-scene', 'aria-hidden': 'true' },
+      h('div', { class: 'scene-grid' }), h('div', { class: 'orbit orbit-one' }), h('div', { class: 'orbit orbit-two' }),
+      h('span', { class: 'scene-label' }, 'YOUR AI COMPANION'),
+      h('div', { class: 'companion-head' }, h('div', { class: 'companion-face' },
+        h('span', { class: 'eye eye-left' }), h('span', { class: 'eye eye-right' }), h('span', { class: 'smile' }))),
+      h('div', { class: 'scene-chip chip-notes' }, icon('notes'), 'Ideas, captured.'),
+      h('div', { class: 'scene-chip chip-presence' }, icon('robot'), 'Space to just listen.'),
+      h('div', { class: 'scene-caption' }, h('span', { class: 'sound-bars' }, ...Array.from({ length: 9 }, () => h('i'))), 'A calmer kind of meeting.')))
+}
+
+// ---------------------------------------------------------------------------
+// One meeting
+
+let selectedTab = 'notes'
+
+function statusCard(m) {
+  const s = statusOf(m)
+  const card = h('section', { class: 'card', 'aria-live': 'polite' })
+
+  card.append(h('div', { class: 'status-line' }, h('h2', {}, s.label)))
+
+  if (s.step >= 0) {
+    card.append(h('ol', { class: 'steps', 'aria-label': 'Progress' },
+      STEPS.map((label, i) => {
+        const cls = i < s.step ? 'done' : i === s.step ? 'now' : ''
+        // "Let in" is what it is waiting for, not what has happened.
+        const shown = m.status === 'joining' && i === s.step ? 'Waiting to be let in' : label
+        return h('li', { class: cls, 'aria-current': i === s.step ? 'step' : null }, shown)
+      })))
+  }
+
+  if (s.guide) card.append(h('p', { class: 'guide' }, s.guide))
+  if (m.status === 'scheduled') {
+    card.append(h('p', { class: 'when-line' }, icon('scheduled'), h('strong', {}, `Joins ${when(m.joinAt)}`),
+      m.talk ? ' · talks back when spoken to' : ' · notes only'))
+    const cancel = h('button', { class: 'danger', type: 'button' }, icon('remove'), 'Cancel')
+    cancel.addEventListener('click', async () => {
+      if (!confirm('Cancel Buddy for this meeting? It won’t join.')) return
+      cancel.disabled = true
+      try { await api(`/api/app/meetings/${m.id}/stop`, { method: 'POST' }) } catch (e) { alert(e.message) }
+      route()
+    })
+    card.append(h('div', { class: 'row' }, cancel))
+  }
+  if (m.status === 'recording') {
+    card.append(h('p', { class: 'muted' }, `Recording for ${duration(m.recordingSince)}.`))
+    card.append(h('p', { class: 'tip' },
+      icon('tip'), h('strong', {}, ' Tip: '),
+      m.talk
+        ? `talk to it by name: “${m.botName}, what did we decide about…?” or “${m.botName}, action item for Sam: …”. It answers out loud and adds notes here.`
+        : `anyone in the meeting can say “${m.botName}, note that…” or “${m.botName}, action item for Sam: …” and it will be added to the notes.`))
+  }
+  if (m.status === 'done' && m.recordingSince) {
+    card.append(h('p', { class: 'muted' }, `Recorded ${duration(m.recordingSince, m.endedAt)}.`))
+  }
+  if (m.note) card.append(h('p', { class: 'alert warn' }, m.note))
+
+  if (m.status === 'failed') {
+    card.append(h('div', { class: 'alert bad' }, m.error || 'Buddy stopped without saying why.'))
+    // Let down at the door: that already says why.
+    if (!m.notLetIn) card.append(h('p', {}, 'Common reasons:'),
+      h('ul', {},
+        h('li', {}, 'Nobody let it in from the lobby within about 5 minutes.'),
+        h('li', {}, 'The meeting doesn’t allow guests, or needs a passcode.'),
+        h('li', {}, 'The meeting link was for a meeting that had ended or not started.')))
+  }
+
+  const actions = h('div', { class: 'row' })
+  if (['starting', 'joining', 'recording'].includes(m.status)) {
+    const stop = h('button', { class: 'danger', type: 'button' }, icon('stop'), m.stopRequested ? 'Leaving…' : 'Stop and leave meeting')
+    if (m.stopRequested) stop.disabled = true
+    stop.addEventListener('click', async () => {
+      if (!confirm('Make Buddy leave the meeting now? It will write notes from what it has recorded so far.')) return
+      stop.disabled = true
+      stop.textContent = 'Leaving…'
+      try { await api(`/api/app/meetings/${m.id}/stop`, { method: 'POST' }) } catch (e) { alert(e.message) }
+      route()
+    })
+    actions.append(stop)
+  }
+  if (m.status === 'failed' || m.status === 'cancelled') {
+    const again = h('button', { class: 'primary', type: 'button' }, icon('retry'), 'Try again')
+    again.addEventListener('click', async () => {
+      again.disabled = true
+      try {
+        // The server re-sends it: this page only has the link with its passcode masked.
+        const rec = await api(`/api/app/meetings/${m.id}/retry`, {
+          method: 'POST', body: JSON.stringify({}),
+        })
+        location.hash = `#/meetings/${rec.id}`
+      } catch (e) { alert(e.message); again.disabled = false }
+    })
+    actions.append(again)
+  }
+  if (actions.childElementCount) card.append(actions)
+  return card
+}
+
+const KIND_LABEL = { action: 'Action', decision: 'Decision', note: 'Note' }
+
+/** What people asked Buddy to record by name, as it happened. */
+function requestedList(m) {
+  if (!m.requested?.length) return null
+  return h('section', { class: 'requested', 'aria-labelledby': 'requested-h' },
+    h('h2', { id: 'requested-h' }, 'Asked to note during the meeting'),
+    h('ul', { class: 'req-list' }, m.requested.map(r => h('li', {},
+      h('span', { class: `kind ${r.kind}` }, icon({ action: 'action', decision: 'decision' }[r.kind] || 'note'), KIND_LABEL[r.kind] || 'Note'),
+      h('span', { class: 'req-main' },
+        h('span', { class: 'req-text' }, r.text),
+        (r.owner || r.due) && h('span', { class: 'req-meta' },
+          [r.owner && `Owner: ${r.owner}`, r.due && `Due: ${r.due}`].filter(Boolean).join(' · ')),
+        r.quote && h('span', { class: 'req-quote' }, `“${r.quote}”`))))))
+}
+
+function notesPanel(m) {
+  const requested = requestedList(m)
+  const body = (() => {
+    if (m.summary) {
+      const copy = h('button', { class: 'secondary small', type: 'button' }, icon('copy'), 'Copy notes')
+      copy.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(m.summary); toast('Notes copied') }
+        catch { toast('Couldn’t copy — select the text instead') }
+      })
+      const save = h('button', { class: 'secondary small', type: 'button' }, icon('download'), 'Download')
+      save.addEventListener('click', () => download(`meeting-notes-${m.id}.md`, m.summary))
+      // Whether the notes reached the meeting's chat, and if not, why.
+      const posted = m.notesPosted === true
+        ? h('p', { class: 'hint' }, icon('chats'), m.notesPostedBy === 'graph' ? ' Posted in the meeting chat after the meeting.' : ' Posted in the meeting chat.')
+        : m.notesPostError
+          ? h('p', { class: 'hint' }, icon('chats'), ` Not posted in the meeting chat: ${m.notesPostError}. Copy them from here to share.`)
+          : null
+      return h('div', {}, posted, markdown(m.summary), h('div', { class: 'row' }, copy, save))
+    }
+    if (ACTIVE.has(m.status)) {
+      return h('p', { class: 'empty' }, requested
+        ? 'The full notes will appear here after the meeting ends.'
+        : 'The notes will appear here after the meeting ends.')
+    }
+    if (m.summaryError) return h('p', { class: 'alert warn' }, 'The notes couldn’t be written, but the full transcript is available.')
+    if (!m.transcript) return h('p', { class: 'empty' }, 'Nothing was transcribed, so there are no notes for this meeting.')
+    return h('p', { class: 'empty' }, 'Summaries are switched off. The full transcript is available.')
+  })()
+  // Once the summary exists it already contains these, marked "(requested)".
+  return h('div', {}, !m.summary && requested, body, window.desktopCompanion && noteReminder(m))
+}
+
+function noteReminder(m) {
+  const time = h('input', { type: 'datetime-local', required: true, 'aria-label': 'Reminder date and time' })
+  const next = new Date(Date.now() + 60 * 60_000)
+  next.setMinutes(next.getMinutes() - next.getTimezoneOffset())
+  time.value = next.toISOString().slice(0, 16)
+  const message = h('input', { type: 'text', maxlength: '240', placeholder: 'What would you like to remember?', 'aria-label': 'Reminder message' })
+  const save = h('button', { type: 'submit', class: 'secondary small' }, 'Remind me')
+  const feedback = h('p', { class: 'hint', role: 'status' }, 'Your desktop robot will bring these notes back at the time you choose.')
+  const form = h('form', { class: 'desktop-note-reminder' }, h('h3', {}, 'A little nudge for later'),
+    message, h('div', { class: 'row' }, time, save), feedback)
+  form.addEventListener('submit', async event => {
+    event.preventDefault()
+    const at = new Date(time.value)
+    if (!Number.isFinite(at.getTime()) || at.getTime() <= Date.now()) { feedback.textContent = 'Choose a time in the future.'; return }
+    save.disabled = true
+    try {
+      const result = await window.desktopCompanion.remind({ id: m.id, at: at.toISOString(), text: message.value })
+      feedback.textContent = `Reminder saved for ${at.toLocaleString()}.${result.paused ? ' Robot reminders are paused; resume them from the tray menu.' : ''}`
+    } catch (error) { feedback.textContent = error.message || 'Could not save this reminder. Please try again.' }
+    finally { save.disabled = false }
+  })
+  return form
+}
+
+function transcriptPanel(m) {
+  if (!m.transcript) {
+    return h('p', { class: 'empty' }, ACTIVE.has(m.status)
+      ? 'Nothing yet. The transcript starts about half a minute after Buddy is let in.'
+      : 'There is no transcript for this meeting.')
+  }
+  const save = h('button', { class: 'secondary small', type: 'button' }, icon('download'), 'Download transcript')
+  save.addEventListener('click', () => download(`meeting-transcript-${m.id}.txt`, m.transcript))
+  const pre = h('pre', { class: 'transcript', tabindex: '0' }, m.transcript)
+  if (m.transcriptTurns?.length) {
+    const labels = { 'meeting-ui': 'Name matched from the meeting', 'voice-match': 'Name inferred from this voice in the same audio clip',
+      overlap: 'Overlapping speech', 'speaker-change': 'Speaker changed during this passage', 'conflicting-evidence': 'Conflicting speaker information', unknown: 'Speaker could not be identified',
+      'only-person': 'The only other person in the meeting', notetaker: 'Buddy’s reply' }
+    const turns = h('ol', { class: 'transcript transcript-turns', tabindex: '0', 'aria-label': 'Transcript by speaker' },
+      m.transcriptTurns.map(turn => {
+        const seconds = Number.isFinite(turn.startMs) ? Math.floor(turn.startMs / 1000) : null
+        const time = seconds == null ? '—' : [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':')
+        return h('li', { class: `transcript-turn${turn.attribution === 'notetaker' ? ' bot-turn' : ''}` },
+          h('div', { class: 'turn-heading' }, h('span', { class: 'turn-time' }, time),
+            h('strong', {}, turn.speaker || 'Unknown speaker'),
+            h('span', { class: 'turn-source' }, labels[turn.attribution] || labels.unknown)),
+          h('p', {}, turn.text))
+      }))
+    const json = h('button', { class: 'secondary small', type: 'button' }, icon('download'), 'Download speaker data')
+    json.addEventListener('click', () => download(`meeting-speakers-${m.id}.json`, JSON.stringify(m.transcriptTurns, null, 2)))
+    return h('div', {}, h('p', { class: 'hint' }, 'Times are relative to the recording. Names are inferred from meeting activity and voice matching; uncertain passages remain unnamed.'),
+      turns, h('div', { class: 'row' }, save, json),
+      h('details', { class: 'transcript-raw' }, h('summary', {}, 'Full text, including bot replies'), h('pre', { class: 'log' }, m.transcript)))
+  }
+  return h('div', {}, pre, h('div', { class: 'row' }, save))
+}
+
+function peoplePanel(m) {
+  if (!m.attendees?.length) return h('p', { class: 'empty' }, 'No attendees seen yet.')
+  return h('div', {},
+    h('p', { class: 'muted' }, 'Everyone Buddy saw in the meeting.'),
+    h('ul', { class: 'people' }, m.attendees.map(name => h('li', {}, name))))
+}
+
+/** What people said to the bot and what it said back. */
+function conversationPanel(m) {
+  if (!m.conversation?.length) {
+    return h('p', { class: 'empty' }, ACTIVE.has(m.status)
+      ? `Nothing yet. Say “${m.botName}, …” in the meeting and it will answer out loud.`
+      : 'Nobody spoke to Buddy in this meeting.')
+  }
+  return h('ol', { class: 'convo' }, m.conversation.map(c => h('li', {},
+    h('div', { class: 'heard' }, h('span', { class: 'who' }, icon('people'), 'Heard'), h('span', {}, `“${c.heard}”`)),
+    h('div', { class: 'said' }, h('span', { class: 'who' }, icon('robot'), m.botName), h('span', {}, c.reply)),
+    h('div', { class: 'req-meta' }, [when(c.at), c.voice && `voice: ${c.voice.replace(':', ' · ')}`].filter(Boolean).join(' · ')),
+    c.error && h('div', { class: 'option-warn' }, c.error))))
+}
+
+const chatCount = m => (m.meetingChat?.length || 0) + (m.chat?.messages?.length || 0)
+const clock = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+
+/** What was shown on screen: each picture Buddy took, and what it showed. */
+function screenPanel(m) {
+  return h('div', { class: 'screen-panel' },
+    h('p', { class: 'muted' }, 'Pictures of what was shared on screen, taken each time it changed, and what they showed. The notes use them too.'),
+    h('ol', { class: 'screen-list' }, m.screens.map(s => h('li', {},
+      h('a', { href: `/api/app/meetings/${m.id}/screens/${s.file}`, target: '_blank', rel: 'noopener', class: 'screen-shot', 'aria-label': `Open the picture from ${clock(s.at)}` },
+        h('img', { src: `/api/app/meetings/${m.id}/screens/${s.file}`, alt: '', loading: 'lazy' })),
+      h('div', { class: 'screen-text' }, h('div', { class: 'muted' }, clock(s.at)), h('p', {}, s.text))))))
+}
+
+/** Messages Buddy read in the meeting's own chat. */
+function meetingChatList(m) {
+  if (!m.meetingChat?.length) return null
+  return h('section', { class: 'meeting-chat' },
+    h('h3', {}, 'Written in the meeting chat'),
+    h('ol', { class: 'chat-list' }, m.meetingChat.map(c => h('li', {},
+      h('div', { class: 'chat-meta' }, h('strong', {}, c.from || 'Someone'), h('span', { class: 'muted' }, c.time || clock(c.at))),
+      h('div', { class: 'chat-text' }, c.text)))))
+}
+
+/** The meeting's chat: what Buddy read in it, and importing a Teams chat (as the signed-in user). */
+function chatPanel(m) {
+  const box = h('div', { class: 'chat-panel' }, meetingChatList(m))
+  const error = h('div', { class: 'alert bad', role: 'alert' })
+
+  if (m.chat) {
+    const rewrite = h('button', { class: 'primary small', type: 'button' }, icon('notes'), 'Rewrite notes with the chat')
+    rewrite.disabled = ACTIVE.has(m.status)
+    rewrite.title = rewrite.disabled ? 'The notes are written when the meeting ends' : ''
+    rewrite.addEventListener('click', async () => {
+      rewrite.disabled = true
+      try { await api(`/api/app/meetings/${m.id}/notes`, { method: 'POST' }); toast('Rewriting the notes'); selectedTab = 'notes'; route() }
+      catch (e) { error.replaceChildren(e.message); rewrite.disabled = false }
+    })
+    const remove = h('button', { class: 'secondary small', type: 'button' }, icon('trash'), 'Remove')
+    remove.addEventListener('click', async () => {
+      if (!confirm('Remove the imported chat from this meeting? The notes keep what they already say.')) return
+      try { await api(`/api/app/meetings/${m.id}/chat`, { method: 'DELETE' }); route() } catch (e) { error.replaceChildren(e.message) }
+    })
+    box.append(
+      h('p', { class: 'muted' }, `${m.chat.topic ? `“${m.chat.topic}” · ` : ''}${m.chat.messages.length} messages ${m.chat.range === 'all' ? 'from the whole chat' : 'from around the meeting'}, imported ${when(m.chat.importedAt)}${m.chat.importedBy ? ` by ${m.chat.importedBy}` : ''}.`),
+      error,
+      h('div', { class: 'row' }, rewrite, remove),
+      m.chat.messages.length
+        ? h('ol', { class: 'chat-list' }, m.chat.messages.map(c => h('li', {},
+            h('div', { class: 'chat-meta' }, h('strong', {}, c.from), h('span', { class: 'muted' }, new Date(c.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))),
+            h('div', { class: 'chat-text' }, c.text))))
+        : h('p', { class: 'empty' }, 'No messages in that window.'))
+    return box
+  }
+
+  const link = h('input', { type: 'url', id: 'chat-link', autocomplete: 'off', placeholder: 'https://teams.microsoft.com/l/chat/19:…', 'aria-describedby': 'chat-hint' })
+  const range = h('select', { id: 'chat-range', 'aria-label': 'Which messages' },
+    h('option', { value: 'meeting' }, 'During this meeting (±15 min)'),
+    h('option', { value: 'all' }, 'The whole chat'))
+  const go = h('button', { class: 'primary small', type: 'button' }, icon('chats'), 'Import chat')
+  go.addEventListener('click', async () => {
+    error.replaceChildren()
+    if (!link.value.trim()) { error.append('Paste the chat’s link first.'); link.focus(); return }
+    go.disabled = true
+    go.replaceChildren('Importing…')
+    try {
+      const chat = await api(`/api/app/meetings/${m.id}/chat`, { method: 'POST', body: JSON.stringify({ link: link.value.trim(), range: range.value }) })
+      toast(`Imported ${chat.messages.length} messages`)
+      route()
+    } catch (e) {
+      error.append(e.message)
+      if (e.consent) error.append(' ', allowChatLink(m))
+      go.disabled = false
+      go.replaceChildren(icon('chats'), 'Import chat')
+    }
+  })
+
+  box.append(h('p', {}, 'Bring in the meeting’s Teams chat, so the notes include what was written as well as what was said.'))
+  if (!authState?.configured) {
+    box.append(h('p', { class: 'alert warn' }, 'Importing chats needs Microsoft sign-in, which isn’t set up here yet: an admin registers the app (see the README), then adds its ID to server/.env.'))
+  } else if (!authState.user?.chat) {
+    box.append(h('p', {}, allowChatLink(m), ' The first time, Microsoft asks you to allow Buddy to read chats you’re a member of.'))
+  } else {
+    box.append(
+      h('div', { class: 'field' },
+        h('label', { for: 'chat-link' }, 'Chat link'),
+        link,
+        h('div', { class: 'hint', id: 'chat-hint' }, 'In Teams, open the chat, then use its “Copy link” option. A meeting’s own join link works too if it starts with /l/meetup-join/. You’ll only get chats you’re a member of.')),
+      h('div', { class: 'row' }, range, go),
+      error)
+  }
+  return box
+}
+
+/** Off to Microsoft to allow reading Teams chats, and back to this meeting. */
+function allowChatLink(m) {
+  return h('a', { class: 'btn primary small', href: `/api/auth/login?scope=chat&returnTo=${encodeURIComponent(`/#/meetings/${m.id}`)}` },
+    icon('microsoft'), 'Allow access to your Teams chats')
+}
+
+function contentCard(m) {
+  const tabs = [
+    ['notes', 'Notes', notesPanel],
+    ['transcript', 'Transcript', transcriptPanel],
+    ['people', `People${m.attendees?.length ? ` (${m.attendees.length})` : ''}`, peoplePanel],
+    ...(m.talk || m.conversation?.length
+      ? [['conversation', `Conversation${m.conversation?.length ? ` (${m.conversation.length})` : ''}`, conversationPanel]]
+      : []),
+    ['chats', `Chat${chatCount(m) ? ` (${chatCount(m)})` : ''}`, chatPanel],
+    ...(m.screens?.length ? [['screen', `Screen (${m.screens.length})`, screenPanel]] : []),
+  ]
+  const panel = h('div', { role: 'tabpanel', id: 'panel', tabindex: '0' })
+  const bar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Meeting content' })
+
+  const select = (key, focus) => {
+    selectedTab = key
+    for (const btn of bar.children) {
+      const on = btn.dataset.key === key
+      btn.setAttribute('aria-selected', String(on))
+      btn.tabIndex = on ? 0 : -1
+      if (on && focus) btn.focus()
+    }
+    const [, , render] = tabs.find(t => t[0] === key)
+    panel.replaceChildren(render(m))
+    panel.setAttribute('aria-labelledby', `tab-${key}`)
+  }
+
+  for (const [key, label] of tabs) {
+    const btn = h('button', { role: 'tab', type: 'button', id: `tab-${key}`, 'aria-controls': 'panel' }, icon(key === 'notes' ? 'notes' : key), label)
+    btn.dataset.key = key
+    btn.addEventListener('click', () => select(key))
+    btn.addEventListener('keydown', (e) => {
+      const i = tabs.findIndex(t => t[0] === key)
+      if (e.key === 'ArrowRight') select(tabs[(i + 1) % tabs.length][0], true)
+      if (e.key === 'ArrowLeft') select(tabs[(i + tabs.length - 1) % tabs.length][0], true)
+    })
+    bar.append(btn)
+  }
+  select(selectedTab)
+  return h('section', { class: 'card' }, bar, panel)
+}
+
+function detailsCard(m) {
+  const log = h('pre', { class: 'log' }, 'Loading…')
+  const details = h('details', {},
+    h('summary', {}, icon('robot'), 'Technical details'),
+    h('dl', { class: 'meta' },
+      h('dt', {}, 'Meeting link'), h('dd', {}, m.url),
+      h('dt', {}, 'Passcode'), h('dd', {}, m.hasPasscode ? 'given (hidden)' : 'none'),
+      h('dt', {}, 'Reference'), h('dd', {}, m.id),
+      h('dt', {}, 'Joined as'), h('dd', {}, m.botName),
+      h('dt', {}, 'Avatar'), h('dd', {}, m.avatar === false ? 'Camera off' : ({ robot: 'Robot', eve: 'EVE', walle: 'WALL-E', spongebob: 'SpongeBob', alexa: 'Alexa-inspired' }[m.avatarStyle || 'robot'] || 'Robot')),
+      h('dt', {}, 'Audio received'), h('dd', {}, `${m.segments || 0} segments`),
+      m.summaryProvider && [h('dt', {}, 'Notes written by'), h('dd', {}, m.summaryProvider)],
+      m.summaryError && [h('dt', {}, 'Summary error'), h('dd', {}, m.summaryError)]),
+    h('p', { class: 'muted' }, 'What Buddy reported while it worked — useful if someone is helping you work out a problem:'),
+    log)
+  details.addEventListener('toggle', async () => {
+    if (!details.open) return
+    try { log.textContent = await api(`/api/app/meetings/${m.id}/log`) }
+    catch (e) { log.textContent = e.message }
+  })
+
+  const card = h('section', { class: 'card' }, details)
+  if (!ACTIVE.has(m.status)) {
+    const del = h('button', { class: 'danger small', type: 'button' }, icon('trash'), 'Delete this meeting')
+    del.addEventListener('click', async () => {
+      if (!confirm('Delete the recording, transcript and notes for this meeting? This can’t be undone.')) return
+      try {
+        await api(`/api/app/meetings/${m.id}`, { method: 'DELETE' })
+        toast('Meeting deleted')
+        location.hash = '#/'
+      } catch (e) { alert(e.message) }
+    })
+    card.append(h('div', { class: 'row' }, del))
+  }
+  return card
+}
+
+async function renderMeeting(id, token, first) {
+  let m
+  try { m = await api(`/api/app/meetings/${encodeURIComponent(id)}`) }
+  catch (e) {
+    if (token !== renderToken) return
+    view.replaceChildren(
+      h('a', { class: 'back', href: '#/' }, icon('back'), 'All meetings'),
+      h('div', { class: 'card' }, h('p', {}, e.message)))
+    return
+  }
+  if (token !== renderToken) return
+
+  const p = PLATFORMS[m.platform] || { name: 'Meeting' }
+  // Leave an open details panel and the scroll position alone on refresh.
+  const openDetails = view.querySelector('details')?.open
+  const scroll = view.querySelector('.transcript')?.scrollTop
+  const pinnedToBottom = (() => {
+    const t = view.querySelector('.transcript')
+    return !t || t.scrollHeight - t.scrollTop - t.clientHeight < 40
+  })()
+
+  // A bot that never got in has nothing to show; skip the empty tabs.
+  const hasContent = m.segments > 0 || m.transcript || m.summary || ACTIVE.has(m.status)
+  view.replaceChildren(...[
+    h('a', { class: 'back', href: '#/' }, icon('back'), 'All meetings'),
+    h('h1', { class: 'meeting-title' }, h('span', { class: `plat ${m.platform}` }, icon(p.icon || 'meetings')), p.name),
+    h('p', { class: 'muted' }, when(m.createdAt)),
+    statusCard(m),
+    hasContent && contentCard(m),
+    detailsCard(m),
+  ].filter(Boolean))
+  if (openDetails) view.querySelector('details').open = true
+  const t = view.querySelector('.transcript')
+  if (t) t.scrollTop = pinnedToBottom && m.status === 'recording' ? t.scrollHeight : (scroll ?? 0)
+  if (first) document.title = `${p.name} · Buddy`
+
+  if (ACTIVE.has(m.status)) schedule(() => renderMeeting(id, token, false), 4000)
+}
+
+// ---------------------------------------------------------------------------
+// Settings: who writes the transcript, who writes the notes
+
+let settingsSeq = 0
+
+/** Save one change and redraw from what the server says is now true. */
+async function saveSetting(changes, token, errorBox) {
+  const seq = ++settingsSeq
+  try {
+    const next = await api('/api/app/settings', { method: 'PUT', body: JSON.stringify(changes) })
+    if (token !== renderToken || seq !== settingsSeq) return
+    drawSettings(next, token)
+    refreshNotices()
+    toast('Saved')
+  } catch (e) {
+    errorBox.replaceChildren(e.message)
+    renderSettings(token)
+  }
+}
+
+/** One radio group of services, with "Automatic" first. */
+function serviceGroup({ name, group, labels, token, errorBox, extras }) {
+  const inUse = group.options.find(o => o.id === group.using)
+  const radio = (value, checked, disabled) => {
+    const input = h('input', { type: 'radio', name, value, checked, disabled })
+    input.addEventListener('change', () => saveSetting({ [name]: value || null }, token, errorBox))
+    return input
+  }
+
+  const auto = h('label', { class: 'option' },
+    radio('', !group.chosen),
+    h('span', { class: 'option-main' },
+      h('span', { class: 'option-title' }, 'Automatic'),
+      h('span', { class: 'option-detail' }, labels.automatic)))
+
+  const options = group.options.map(o => h('label', { class: 'option' },
+    radio(o.id, group.chosen === o.id, !o.available),
+    h('span', { class: 'option-main' },
+      h('span', { class: 'option-title' }, o.label,
+        !o.available ? h('span', { class: 'pill' }, 'Not set up')
+          : o.warning ? h('span', { class: 'pill wait' }, 'Not running')
+          : h('span', { class: 'pill ok' }, 'Ready')),
+      h('span', { class: 'option-detail' }, o.detail),
+      !o.available && h('span', { class: 'option-detail' }, o.needs),
+      o.cost && h('span', { class: 'option-cost' }, o.cost),
+      o.warning && h('span', { class: 'option-warn' }, o.warning),
+      o.id === 'ollama' && name === 'summary' && group.ollamaModels?.find(m => m.id === group.ollamaModel)?.cloud
+        && h('span', { class: 'option-warn' }, 'This model runs on Ollama’s servers, so transcripts are sent there.'),
+      extras?.(o))))
+
+  return h('fieldset', {},
+    h('legend', {}, h('h2', {}, labels.icon && icon(labels.icon), labels.title, labels.info && info(labels.info, labels.title))),
+    h('p', { class: 'in-use' }, inUse
+      ? ['Now using: ', h('strong', {}, inUse.label)]
+      : h('strong', {}, labels.off)),
+    h('div', { class: 'options' }, auto, options))
+}
+
+/** A model dropdown shown under the service it belongs to. */
+function modelPicker({ id, label, value, models, onPick }) {
+  // It sits inside the option's <label>, and labels cannot nest, so the
+  // caption is a plain span tied to the select by aria-labelledby. A select is
+  // interactive content, so clicking it does not also toggle the radio.
+  const select = h('select', { id, 'aria-labelledby': `${id}-label` },
+    models.map(m => h('option', { value: m.id, selected: m.id === value }, m.label)))
+  select.addEventListener('change', () => onPick(select.value))
+  return h('span', { class: 'sub' }, h('span', { class: 'sub-label', id: `${id}-label` }, label), select)
+}
+
+function drawSettings(s, token) {
+  const errorBox = h('div', { class: 'alert bad', role: 'alert' })
+  const t = s.transcription
+  const n = s.summary
+
+  const transcripts = serviceGroup({
+    name: 'transcription', group: t, token, errorBox,
+    labels: {
+      title: 'Who writes the transcript',
+      icon: 'waveform',
+      info: 'Turns the meeting audio into text, in the background, all through the meeting. Charged per hour of audio: about $0.36 an hour on Azure, OpenAI or Azure OpenAI; free with Whisper on this computer. The transcript is what the notes are written from.',
+      automatic: 'Use the first service that’s set up.',
+      off: 'Nothing is set up yet, so meetings are recorded but not transcribed.',
+    },
+    // The Whisper built into the desktop app has one model; a Whisper server can fetch others.
+    extras: o => o.id === 'local-whisper' && o.available && t.whisperModels.length > 0 && modelPicker({
+      id: 'whisper-model', label: 'Speech model', value: t.whisperModel,
+      models: t.whisperModels,
+      onPick: v => saveSetting({ whisperModel: v }, token, errorBox),
+    }),
+  })
+
+  const notes = serviceGroup({
+    name: 'summary', group: n, token, errorBox,
+    labels: {
+      title: 'Who writes the notes',
+      icon: 'notes',
+      info: 'Reads the whole transcript once, when the meeting ends, and writes the summary, decisions, action items and open questions. Charged per word read and written: a few cents per meeting-hour, so pick on quality rather than price.',
+      automatic: 'Use the first service that’s set up.',
+      off: 'Nothing is set up yet, so there will be a transcript but no notes.',
+    },
+    extras: o => (o.id === 'anthropic' ? claudeModelChoice(o, n, token, errorBox) : null) || (o.id === 'ollama' && o.available && modelPicker({
+      id: 'ollama-model', label: 'Model', value: n.ollamaModel,
+      models: [
+        ...(n.ollamaModel ? [] : [{ id: '', label: 'Choose a model…' }]),
+        ...n.ollamaModels.map(m => ({
+          id: m.id,
+          label: m.cloud ? `${m.id} — runs on Ollama’s servers, not this computer` : m.size ? `${m.id} (${m.size})` : m.id,
+        })),
+      ],
+      onPick: v => v && saveSetting({ ollamaModel: v }, token, errorBox),
+    })),
+  })
+
+  const fallback = h('input', { type: 'checkbox', checked: n.fallback })
+  fallback.addEventListener('change', () => saveSetting({ fallback: fallback.checked }, token, errorBox))
+
+  view.replaceChildren(
+    h('h1', {}, 'Settings'),
+    h('p', { class: 'muted' }, 'Choose which services turn the meeting into a transcript and notes. Changes apply straight away, including to a meeting that’s being recorded.'),
+    errorBox,
+    costCard(s, token, errorBox),
+    afterMeetingCard(s, token, errorBox),
+    h('section', { class: 'card' }, transcripts),
+    h('section', { class: 'card' }, notes,
+      h('label', { class: 'check' }, fallback,
+        h('span', {}, 'If this service fails, try the others that are set up',
+          info('If the chosen service is down or its login has expired when a meeting ends, the notes are written by the next service that is set up instead of not at all. No extra cost unless the first one fails.', 'the backup setting'),
+          h('div', { class: 'hint' }, 'So a meeting still gets notes if, say, a login has expired.')))),
+    voiceSection(s.voice, token, errorBox),
+    h('p', { class: 'muted keys-note' }, icon('lock'), 'Keys and passwords for these services are kept on the server, not here. To set up another service, ask whoever runs this app.'),
+  )
+}
+
+/** Settings → Voice: whether the bot answers out loud, and in whose voice. */
+function voiceSection(v, token, errorBox) {
+  const talk = h('input', { type: 'checkbox', checked: v.talk })
+  talk.addEventListener('change', () => saveSetting({ talk: talk.checked }, token, errorBox))
+
+  const using = v.options.find(o => o.id === v.using)
+  const backups = v.backups.map(id => v.options.find(o => o.id === id)?.label).filter(Boolean)
+
+  const radio = (value, checked, disabled) => {
+    const input = h('input', { type: 'radio', name: 'voice', value, checked, disabled })
+    input.addEventListener('change', () => saveSetting({ voice: value || null }, token, errorBox))
+    return input
+  }
+
+  const options = v.options.map(o => h('label', { class: 'option' },
+    radio(o.id, v.chosen === o.id, !o.available),
+    h('span', { class: 'option-main' },
+      h('span', { class: 'option-title' }, o.label,
+        o.available ? h('span', { class: 'pill ok' }, 'Ready') : h('span', { class: 'pill' }, 'Not set up')),
+      h('span', { class: 'option-detail' }, o.detail),
+      !o.available && h('span', { class: 'option-detail' }, o.needs),
+      o.available && voicePicker(o, token, errorBox))))
+
+  return h('section', { class: 'card' },
+    h('fieldset', {},
+      h('legend', {}, h('h2', {}, icon('voice'), 'Talking back')),
+      h('label', { class: 'check' }, talk,
+        h('span', {}, h('strong', {}, 'Answer out loud when someone says its name'),
+          info('When someone says its name ("Buddy, what did we decide?" or "Buddy, action item for Sam…"), it answers out loud and notes what it was asked to. To do that it has to listen to everything live, which makes it the most expensive part: $1.65–3.25 per meeting-hour, against about $0.60 for transcript and notes alone. Off: it still records, transcribes and writes the notes; it just stays silent.', 'talking back'),
+          h('div', { class: 'hint' }, 'The costliest part of a meeting: switch it off to keep costs down. Applies to meetings from now on.'))),
+      v.talk && talkStyle(v, token, errorBox),
+      h('p', { class: 'in-use' }, using
+        ? ['Voice: ', h('strong', {}, `${using.label} — ${using.voice}`), backups.length ? `. If that fails: ${backups.join(', then ')}.` : '']
+        : h('strong', {}, 'No voice service is set up, so it cannot talk yet.')),
+      h('div', { class: 'options' },
+        h('label', { class: 'option' }, radio('', !v.chosen),
+          h('span', { class: 'option-main' },
+            h('span', { class: 'option-title' }, 'Automatic'),
+            h('span', { class: 'option-detail' }, 'Use the first voice service that’s set up.'))),
+        options)))
+}
+
+/** Under "Claude — API key": which Claude model writes the notes, with prices. */
+function claudeModelChoice(o, n, token, errorBox) {
+  if (!n.claudeModels?.length) return null
+  if (!o.available) {
+    return h('span', { class: 'option-detail' },
+      'Models: ' + n.claudeModels.map(m => `${m.label} ${m.cost.replace('per meeting-hour', '/ h')}`).join(' · '))
+  }
+  return modelPicker({
+    id: 'claude-model', label: 'Model', value: n.anthropicModel,
+    models: n.claudeModels.map(m => ({ id: m.id, label: `${m.label} — ${m.note} (${m.cost})` })),
+    onPick: v => saveSetting({ anthropicModel: v }, token, errorBox),
+  })
+}
+
+/** Realtime (about a second) or standard (a few seconds), and realtime's memory. */
+function talkStyle(v, token, errorBox) {
+  if (!v.realtime) {
+    return h('p', { class: 'option-cost' }, `Standard replies (3–8 seconds): ${v.standardCost}. Add a realtime deployment for replies in about a second.`)
+  }
+  const rt = v.realtime
+  const radio = (value, checked) => {
+    const input = h('input', { type: 'radio', name: 'talk-style', value, checked })
+    input.addEventListener('change', () => saveSetting({ realtime: value === 'realtime' }, token, errorBox))
+    return input
+  }
+  const memory = h('select', { id: 'rt-memory', 'aria-labelledby': 'rt-memory-label' },
+    h('option', { value: 'all', selected: rt.memory === 'all' }, `Whole meeting (${rt.cost.all})`),
+    h('option', { value: '5m', selected: rt.memory === '5m' }, `Last 5 minutes (${rt.cost['5m']})`))
+  memory.addEventListener('change', () => saveSetting({ realtimeMemory: memory.value }, token, errorBox))
+  return h('div', { class: 'options' },
+    h('label', { class: 'option' }, radio('realtime', rt.on),
+      h('span', { class: 'option-main' },
+        h('span', { class: 'option-title' }, 'Realtime', h('span', { class: 'pill ok' }, icon('lightning'), 'about 1 second'),
+          info('A voice model hears the meeting directly and starts answering about a second after you stop talking. Every time someone pauses it re-reads the conversation so far to decide whether it was spoken to, and that re-reading is most of the cost.', 'realtime replies')),
+        h('span', { class: 'option-detail' }, `Hears the meeting directly and answers straight away, in its own voice. ${rt.deployment}.`),
+        h('span', { class: 'option-cost' }, rt.memory === '5m' ? rt.cost['5m'] : rt.cost.all),
+        rt.on && h('span', { class: 'sub' },
+          h('span', { class: 'sub-label', id: 'rt-memory-label' }, 'What it remembers when answering',
+            info('Whole meeting: it can answer about anything said since it joined, but re-reads more each time, so the cost grows through the meeting (about $3.25 an hour). Last 5 minutes: it forgets older conversation, roughly halving the cost (about $1.65 an hour); it can still answer about what was just said. The transcript and notes always cover the whole meeting either way.', 'memory')),
+          memory,
+          h('span', { class: 'option-detail' }, 'The transcript and the notes always cover the whole meeting.')))),
+    h('label', { class: 'option' }, radio('standard', !rt.on),
+      h('span', { class: 'option-main' },
+        h('span', { class: 'option-title' }, 'Standard', h('span', { class: 'pill' }, '3–8 seconds'),
+          info('Each sentence is transcribed, sent to the notes service to decide whether and how to answer, then spoken with the voice chosen below. Slower, because the three steps run one after another. It costs about the same as realtime with a short memory, because every sentence of three or more words goes to the notes service.', 'standard replies')),
+        h('span', { class: 'option-detail' }, 'Transcribes each sentence, answers with the notes service, then speaks with the voice chosen below.'),
+        h('span', { class: 'option-cost' }, v.standardCost))))
+}
+
+/** What running a meeting costs with the choices on this page. */
+function costCard(s, token, errorBox) {
+  const c = s.cost
+  const remembered = (() => { try { return JSON.parse(localStorage.getItem('costInputs') || '{}') } catch { return {} } })()
+  const hours = h('input', { type: 'number', id: 'cost-hours', min: '0.5', max: '12', step: '0.5', value: remembered.hours ?? 4 })
+  const people = h('input', { type: 'number', id: 'cost-people', min: '1', max: '50', step: '1', value: remembered.people ?? 3 })
+  const monthly = h('p', { class: 'cost-total' })
+  const share = h('input', { type: 'checkbox', checked: s.shareBots })
+  share.addEventListener('change', () => saveSetting({ shareBots: share.checked }, token, errorBox))
+
+  const recalc = () => {
+    const perDay = Math.max(0, Number(hours.value) || 0)
+    const sharing = s.shareBots ? Math.max(1, Number(people.value) || 1) : 1
+    const perUser = c.perHour * perDay * c.workingDays / sharing
+    monthly.replaceChildren('≈ ', h('strong', {}, `$${perUser.toFixed(0)}`), ` per user per month`,
+      h('span', { class: 'muted' }, ` at ${perDay} h of calls a day${sharing > 1 ? `, ${sharing} colleagues sharing Buddy in each meeting` : ''}`))
+    try { localStorage.setItem('costInputs', JSON.stringify({ hours: hours.value, people: people.value })) } catch { /* private window */ }
+  }
+  hours.addEventListener('input', recalc)
+  people.addEventListener('input', recalc)
+  recalc()
+
+  return h('section', { class: 'card cost' },
+    h('h2', {}, icon('cost'), 'What it costs',
+      info('Worked out from the choices on this page, at list prices. Per meeting-hour means Buddy in one meeting for one hour. The monthly figure multiplies that by the hours of calls you enter, over 22 working days, divided by the people sharing Buddy in each meeting. Hosting this app adds a flat amount for the whole organisation, not per person.', 'the cost estimate')),
+    h('table', { class: 'cost-table' },
+      h('tbody', {},
+        c.parts.map(p => h('tr', {}, h('td', {}, p.label), h('td', { class: 'num' }, p.perHour ? `$${p.perHour.toFixed(2)}` : 'free'))),
+        h('tr', { class: 'total' }, h('td', {}, 'Per meeting-hour'), h('td', { class: 'num' }, `$${c.perHour.toFixed(2)}`)))),
+    h('div', { class: 'cost-inputs' },
+      h('label', { for: 'cost-hours' }, 'Hours of calls per person per day', hours),
+      s.shareBots && h('label', { for: 'cost-people' }, 'People per meeting', people)),
+    monthly,
+    h('label', { class: 'check' }, share,
+      h('span', {}, h('strong', {}, 'One Buddy per meeting'),
+        info('If three colleagues each send Buddy to the same call, it joins once; the others are taken to that meeting’s page. Everyone gets the same transcript and notes, and the meeting is paid for once, not three times. The biggest single saving for an organisation.', 'sharing a notetaker'),
+        h('div', { class: 'hint' }, 'When someone sends Buddy to a meeting it’s already in, they get that one instead of paying for a second.'))),
+    h('p', { class: 'hint' }, `Estimates from list prices (USD, ${c.pricesAsOf}), ${c.workingDays} working days a month, plus a flat amount for hosting this app. Transcribing after the meeting would halve the transcript cost but needs Azure batch transcription, which isn't set up.`))
+}
+
+/** What Buddy does as it leaves: post the notes in the meeting's chat. */
+function afterMeetingCard(s, token, errorBox) {
+  const post = h('input', { type: 'checkbox', role: 'switch', checked: s.postNotes })
+  post.addEventListener('change', () => saveSetting({ postNotes: post.checked }, token, errorBox))
+  const notice = h('input', { type: 'checkbox', role: 'switch', checked: s.announce })
+  notice.addEventListener('change', () => saveSetting({ announce: notice.checked }, token, errorBox))
+  const screens = h('input', { type: 'checkbox', role: 'switch', checked: s.readScreens })
+  screens.addEventListener('change', () => saveSetting({ readScreens: screens.checked }, token, errorBox))
+  return h('section', { class: 'card' },
+    h('h2', {}, icon('notes'), 'During and after the meeting'),
+    h('label', { class: 'check' }, notice,
+      h('span', {}, h('strong', {}, 'Tell people in the chat that it’s recording'),
+        info('When Buddy is let in, it posts in the meeting’s chat that the meeting is being recorded and transcribed, and that anyone who would rather not be should tell the organiser. When someone joins later, it welcomes them by name with the same notice. It waits until a new person has been there a few seconds, and posts at most one welcome a minute.', 'the recording notice'),
+        h('div', { class: 'hint' }, 'Everyone, including people who join late, is told the meeting is being recorded.'))),
+    h('label', { class: 'check' }, screens,
+      h('span', {}, h('strong', {}, 'Read what’s shared on screen'),
+        info('When someone shares their screen, Buddy takes a picture each time it changes (at most every 10 seconds) and your notes model reads it: slide titles, key text and figures. The notes get a “What was shown” section, the meeting page a Screen tab, and when it talks back it can answer questions about what is on screen. Each picture costs about a cent or less to read. Pictures are kept with the meeting on this computer. A picture of someone’s camera is recognised, thrown away unread, and that camera is not looked at again.', 'reading shared screens'),
+        h('div', { class: 'hint' }, 'Slides and documents shown in the meeting go into the notes, even when nobody reads them out.'))),
+    h('p', { class: 'hint' }, 'The meeting’s chat is always read and included in the notes.'),
+    h('label', { class: 'check' }, post,
+      h('span', {}, h('strong', {}, 'Post the notes in the meeting chat'),
+        info('As Buddy leaves (when everyone else has left, when you press Stop, or at its time limit), it writes the notes and posts them in the meeting’s chat: the summary, decisions and action items. That takes about a minute, during which it stays in the meeting. If the organiser ends the meeting for everyone, Buddy is removed at once and cannot post them itself: with Microsoft sign-in set up, Buddy posts them afterwards as the person who sent it, the way Copilot’s recap arrives. During the meeting anyone can also say or write “Buddy, recap” to have the notes so far posted straight away. The full transcript stays here in Buddy.', 'posting the notes'),
+        h('div', { class: 'hint' }, 'Everyone in the meeting gets the summary, decisions and action items without asking for them.'))))
+}
+
+/** A voice dropdown with a play button, filled in once the list arrives. */
+function voicePicker(o, token, errorBox) {
+  const id = `voice-${o.id}`
+  const select = h('select', { id, 'aria-labelledby': `${id}-label` }, h('option', { value: o.voice }, o.voice))
+  const play = h('button', { class: 'secondary small', type: 'button' }, icon('play'), 'Play sample')
+  select.addEventListener('change', () => saveSetting({ voices: { [o.id]: select.value } }, token, errorBox))
+  play.addEventListener('click', async (e) => {
+    e.preventDefault()
+    play.disabled = true
+    play.textContent = 'Loading…'
+    try {
+      const res = await fetch('/api/app/voice-sample', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: o.id, voice: select.value }),
+      })
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Couldn’t play that voice.')
+      const audio = new Audio(URL.createObjectURL(await res.blob()))
+      play.textContent = 'Playing…'
+      await audio.play()
+      await new Promise(r => { audio.onended = r })
+    } catch (err) {
+      errorBox.replaceChildren(err.message)
+    } finally {
+      play.disabled = false
+      play.replaceChildren(icon('play'), 'Play sample')
+    }
+  })
+  api(`/api/app/voices?provider=${encodeURIComponent(o.id)}`).then(list => {
+    if (!list?.length) return
+    const current = select.value
+    select.replaceChildren(...list.map(v => h('option', { value: v.id, selected: v.id === current }, v.label)))
+    if (!list.some(v => v.id === current)) select.prepend(h('option', { value: current, selected: true }, current))
+  }).catch(() => {})
+  return h('span', { class: 'sub' },
+    h('span', { class: 'sub-label', id: `${id}-label` }, 'Voice'),
+    h('span', { class: 'row' }, select, play))
+}
+
+async function renderSettings(token) {
+  let s
+  try { s = await api('/api/app/settings') }
+  catch (e) {
+    if (token === renderToken) view.replaceChildren(h('div', { class: 'card' }, h('p', {}, e.message)))
+    return
+  }
+  if (token !== renderToken) return
+  drawSettings(s, token)
+  if (!s.canChange) {
+    // Everyone can see how Buddy is set up; only admins can change it.
+    for (const el of view.querySelectorAll('input, select, button:not(.info-btn)')) el.disabled = true
+    view.prepend(h('div', { class: 'alert warn' }, h('strong', {}, 'Only an admin can change these settings.'),
+      'They apply to everyone’s meetings. Ask whoever runs Buddy if something should change.'))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Heartbeat: what needs you, checked a few times a day (server/heartbeat.js)
+
+const PRIORITY = {
+  P0: { label: 'P0 · today', tone: 'bad' },
+  P1: { label: 'P1 · this week', tone: 'wait' },
+  P2: { label: 'P2 · good to know', tone: '' },
+}
+
+async function renderHeartbeat(token) {
+  let hb
+  try { hb = await api('/api/app/heartbeat') }
+  catch (e) {
+    if (token === renderToken) view.replaceChildren(h('div', { class: 'card' }, h('p', {}, e.message)))
+    return
+  }
+  if (token !== renderToken) return
+  const redraw = () => { if (token === renderToken) renderHeartbeat(token) }
+  const setEnabled = async enabled => {
+    try { await api('/api/app/heartbeat', { method: 'POST', body: JSON.stringify({ enabled }) }); redraw() }
+    catch (e) { toast(e.message) }
+  }
+  const runNow = async () => {
+    try { await api('/api/app/heartbeat/run', { method: 'POST', body: '{}' }); toast('Checking now. This takes a minute or two.'); setTimeout(redraw, 1500) }
+    catch (e) { toast(e.message) }
+  }
+  const mark = async (item, status) => {
+    try { await api(`/api/app/heartbeat/items/${item.id}`, { method: 'POST', body: JSON.stringify({ status }) }); redraw() }
+    catch (e) { toast(e.message) }
+  }
+
+  const clock = t => new Date(`2000-01-01T${t.padStart(5, '0')}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const times = hb.times.length > 6 ? `every hour from ${clock(hb.times[0])} to ${clock(hb.times[hb.times.length - 1])}` : `at ${hb.times.map(clock).join(', ')}`
+  const head = h('section', { class: 'card heartbeat-head' },
+    h('p', {}, 'Heartbeat checks your work while you get on with it, ', h('strong', {}, times), ' on weekdays. An hour with nothing new costs nothing: it only asks the AI when something arrived, or every few hours for what’s coming up. It looks at what changed: new mail, what you sent, the next two days of your calendar, recent Teams chats, and your meetings’ notes. It asks your AI what needs you, and keeps the answers here. For anything due today, the robot walks over.'),
+    h('p', { class: 'hint' }, 'It only reads, never sends, replies, accepts or deletes anything. What it reads goes to the AI service in your setup file, like your meeting notes. Each night it looks back at what you finished or dismissed, to learn what matters to you.'),
+    h('div', { class: 'heartbeat-actions' },
+      hb.enabled
+        ? h('button', { class: 'secondary small', onclick: () => setEnabled(false) }, 'Turn off')
+        : h('button', { class: 'primary small', onclick: () => setEnabled(true) }, 'Turn on'),
+      h('button', { class: hb.enabled ? 'primary small' : 'secondary small', onclick: runNow, disabled: hb.running }, hb.running ? 'Checking…' : 'Check now'),
+      h('span', { class: 'muted' }, hb.running ? 'Checking now.' : [
+        hb.lastRun ? `Last checked ${when(hb.lastRun)}.` : 'Not checked yet.',
+        hb.nextRun ? ` Next ${when(hb.nextRun)}.` : '',
+      ].join(''))),
+    hb.connected
+      ? h('p', { class: 'hint' }, icon('done'), ' Reading your Outlook mail, calendar and Teams chats.')
+      : authState?.configured
+        ? h('div', { class: 'alert info' }, h('strong', {}, 'Let Heartbeat read your Outlook and Teams. '),
+          'Until then it only sees Buddy’s own meetings. Microsoft will ask you to allow reading (not sending) your mail, calendar and chats. ',
+          h('a', { class: 'btn primary small', href: `/api/auth/login?scope=work&returnTo=${encodeURIComponent('/#/heartbeat')}` }, icon('microsoft'), 'Connect Outlook and Teams'))
+        : h('div', { class: 'alert info' }, h('strong', {}, 'Heartbeat only sees Buddy’s own meetings for now. '),
+          'Reading Outlook mail, the calendar and Teams chats needs Microsoft sign-in, set up in the setup file (MS_CLIENT_ID and MS_TENANT_ID, see Help). The app registration needs the delegated permissions Mail.Read, Calendars.Read and Chat.Read.'))
+
+  const item = i => h('li', { class: `heartbeat-item ${i.priority}` },
+    h('div', { class: 'heartbeat-item-head' },
+      h('span', { class: `pill ${PRIORITY[i.priority]?.tone || ''}` }, PRIORITY[i.priority]?.label || i.priority),
+      h('strong', {}, i.title)),
+    i.detail ? h('p', {}, i.detail) : null,
+    i.nextStep ? h('p', {}, h('strong', {}, 'Next: '), i.nextStep) : null,
+    h('p', { class: 'hint' }, [i.source, `${i.confidence} confidence`, when(i.createdAt)].filter(Boolean).join(' · ')),
+    h('div', { class: 'heartbeat-item-actions' },
+      h('button', { class: 'secondary small', onclick: () => mark(i, 'done') }, 'Done'),
+      h('button', { class: 'secondary small', onclick: () => mark(i, 'dismissed') }, 'Not needed')))
+
+  const inbox = h('section', { class: 'card' },
+    h('h2', {}, icon('action'), 'Needs you'),
+    hb.inbox.length ? h('ul', { class: 'heartbeat-list' }, hb.inbox.map(item))
+      : h('p', { class: 'muted' }, hb.lastRun ? 'Nothing waiting on you.' : 'Nothing yet. Turn Heartbeat on, or check now.'))
+
+  const log = h('section', { class: 'card' },
+    h('h2', {}, icon('clock'), 'Checkpoints'),
+    hb.checkpoints.length ? h('ul', { class: 'heartbeat-log' }, hb.checkpoints.map(c => h('li', {},
+      h('strong', {}, `${when(c.at)} · ${c.kind === 'reflection' ? 'Nightly reflection' : c.reason === 'asked' ? 'Checked when asked' : 'Scheduled check'}`),
+      c.error ? h('p', { class: 'bad' }, `It didn’t finish: ${c.error}`) : null,
+      c.reflection ? h('p', {}, c.reflection) : null,
+      c.checked ? h('p', {}, c.checked) : null,
+      c.quiet ? h('p', { class: 'muted' }, c.quiet) : null,
+      c.added ? h('p', {}, `${c.added} new item${c.added === 1 ? '' : 's'}.`) : null,
+      c.unreachable ? h('p', { class: 'hint' }, `Couldn’t see: ${c.unreachable}`) : null)))
+      : h('p', { class: 'muted' }, 'No checks yet.'),
+    hb.preferences.length ? h('div', {}, h('h3', {}, 'What it has learned'), bullets(...hb.preferences)) : null)
+
+  view.replaceChildren(h('h1', {}, 'Heartbeat'), head, inbox, log)
+  if (hb.running) pollTimer = setTimeout(redraw, 5000)
+}
+
+// ---------------------------------------------------------------------------
+// Help: how to use it, and how to set it up
+
+/** A setting in the setup file: its name, and what it is for. */
+function setupRow(key, what, example) {
+  return h('tr', {}, h('td', {}, h('code', {}, key)), h('td', {}, what, example ? h('div', { class: 'hint' }, 'For example: ', h('code', {}, example)) : null))
+}
+
+function helpSection(id, iconName, title, ...body) {
+  return h('section', { class: 'card help-section', id: `help-${id}`, 'aria-labelledby': `help-${id}-title` },
+    h('h2', { id: `help-${id}-title` }, icon(iconName), title), ...body)
+}
+
+const steps = (...items) => h('ol', { class: 'help-steps' }, items.map(i => h('li', {}, i)))
+const bullets = (...items) => h('ul', { class: 'help-list' }, items.filter(Boolean).map(i => h('li', {}, i)))
+
+async function renderHelp(token) {
+  let status = null
+  try { status = await api('/api/app/status') } catch { /* shown without */ }
+  if (token !== renderToken) return
+  const desktop = status?.launcher === 'process'
+  const folder = desktop ? '%APPDATA%\\Buddy' : 'the server’s recordings folder'
+
+  const contents = [
+    ['start', 'Getting started'], ['send', 'Sending Buddy'], ['platforms', 'Teams, Meet and Zoom'], ['during', 'During and after the meeting'],
+    ...(desktop ? [['talk', 'Talking to Buddy']] : []),
+    ['heartbeat', 'Heartbeat'],
+    ['settings', 'Settings'], ['setup', 'What Buddy needs'], ['files', 'Where your files are'], ['trouble', 'When something goes wrong'],
+  ]
+
+  view.replaceChildren(
+    h('h1', {}, 'Help'),
+    h('p', { class: 'muted' }, 'How to send Buddy to your meetings, and how to set it up for your team.'),
+    h('nav', { class: 'help-contents', 'aria-label': 'On this page' },
+      contents.map(([id, label]) => h('a', { href: `#/help`, 'data-target': `help-${id}` }, label))),
+
+    helpSection('start', 'lightning', 'Getting started',
+      steps(
+        h('span', {}, h('strong', {}, 'Install Buddy. '), 'Run ', h('code', {}, 'Buddy Setup.exe'), '. Windows may say it “protected your PC” because the app isn’t signed yet: choose ', h('strong', {}, 'More info'), ', then ', h('strong', {}, 'Run anyway'), '.'),
+        h('span', {}, h('strong', {}, 'Load your setup file. '), 'The first time it opens, Buddy asks for the setup file that whoever looks after it sent you. Choose it and you’re done. You can load a new one any time from the tray icon (', h('strong', {}, 'Load setup file…'), ').'),
+        h('span', {}, h('strong', {}, 'Check Microsoft Edge is installed. '), 'Buddy joins meetings through Edge, which comes with Windows.'),
+      ),
+      h('p', {}, 'Buddy runs on your own computer. Closing the window keeps it running in the tray (near the clock) so Buddy can stay in its meetings; quit it from the tray icon. It starts with Windows, so Buddy joins scheduled meetings even when you haven’t opened it. Your computer needs to stay on and connected while Buddy is in a meeting; Buddy stops it going to sleep.')),
+
+    helpSection('send', 'send', 'Sending Buddy',
+      steps(
+        h('span', {}, 'Paste the meeting link (Teams, Google Meet or Zoom). For Teams and Zoom you can paste the ', h('strong', {}, 'meeting ID'), ' from the invite instead, with its ', h('strong', {}, 'passcode'), '.'),
+        h('span', {}, 'Choose the name people will see and how it looks (Robot, EVE, WALL-E, SpongeBob or Thomas).'),
+        h('span', {}, 'Tick the box to confirm everyone in the meeting knows it will be recorded.'),
+        h('span', {}, 'Press ', h('strong', {}, 'Join now'), ', or ', h('strong', {}, 'Schedule for later'), ' and pick a time.'),
+        h('span', {}, 'In the meeting, ', h('strong', {}, 'let it in from the lobby'), '. It appears within about half a minute, as a guest with the name you chose.'),
+      ),
+      bullets(
+        h('span', {}, h('strong', {}, 'Talk back. '), 'On: it says hello, and answers out loud when someone says its name (“Buddy, note that Priya sends the deck by Friday”). Off: it listens and takes notes without speaking, best for meetings you won’t be in yourself, and cheaper.'),
+        h('span', {}, h('strong', {}, 'Several meetings. '), 'Use ', h('strong', {}, 'Add another meeting'), ' to send Buddy to more than one at once.'),
+      )),
+
+    helpSection('platforms', 'meetings', 'Teams, Google Meet and Zoom',
+      h('p', {}, 'Buddy joins meetings as a guest, the way someone clicking the invite link would, and waits in the lobby until someone lets it in. Here is what to do on each platform.'),
+
+      h('h3', {}, 'Microsoft Teams'),
+      steps(
+        h('span', {}, h('strong', {}, 'Get the link. '), 'In Teams, open ', h('strong', {}, 'Calendar'), ', open the meeting and copy its join link. Or, once in the meeting, open ', h('strong', {}, 'People'), ', then ', h('strong', {}, 'Share invite'), ' → ', h('strong', {}, 'Copy meeting link'), '. For an instant meeting: ', h('strong', {}, 'Calendar → Meet now → Get a link to share'), '.'),
+        h('span', {}, h('strong', {}, 'Or use the meeting ID. '), 'Paste the ', h('strong', {}, 'Meeting ID'), ' from the invite (12–15 digits) and its ', h('strong', {}, 'Passcode'), ' instead of the link. A link that already ends in ', h('code', {}, '?p=…'), ' carries its passcode: leave the passcode box empty.'),
+        h('span', {}, h('strong', {}, 'Let it in. '), 'In the meeting, open ', h('strong', {}, 'People'), ': Buddy shows under ', h('strong', {}, 'Waiting in lobby'), '. Press ', h('strong', {}, 'Admit'), '. To skip the lobby every time, set ', h('strong', {}, 'Meeting options → Who can bypass the lobby'), ' to Everyone.'),
+      ),
+      h('p', { class: 'hint' }, 'Needs: anonymous users allowed to join meetings (Teams admin centre → Meetings → Meeting policies → “Anonymous users can join a meeting”). For meetings run by another organisation, their setting applies. Don’t paste a chat link (', h('code', {}, '/l/chat/…'), '): that is a conversation, not a meeting. Tested in real Teams meetings.'),
+
+      h('h3', {}, 'Google Meet'),
+      steps(
+        h('span', {}, h('strong', {}, 'Get the link. '), 'Copy the ', h('code', {}, 'meet.google.com/abc-defg-hij'), ' link from the calendar invite, or in the meeting from ', h('strong', {}, 'Meeting details'), ' (the ⓘ button) → ', h('strong', {}, 'Copy joining info'), '.'),
+        h('span', {}, h('strong', {}, 'Let it in. '), 'Buddy asks to join. The host gets a pop-up: press ', h('strong', {}, 'Admit'), ', or ', h('strong', {}, 'View all'), ' then Admit.'),
+      ),
+      h('p', { class: 'hint' }, 'Needs: the meeting’s access set so guests can ask to join (in the meeting, ', h('strong', {}, 'Host controls → Meeting access'), ': Open or Trusted). A Restricted meeting turns guests away. Google Meet joining is written but not yet tested in a real meeting: if Buddy doesn’t appear, its log (meeting page → Technical details) says what it saw.'),
+
+      h('h3', {}, 'Zoom'),
+      steps(
+        h('span', {}, h('strong', {}, 'Get the link. '), 'Copy the ', h('code', {}, 'zoom.us/j/…'), ' link from the invite, or in the meeting from ', h('strong', {}, 'Participants → Invite → Copy invite link'), '.'),
+        h('span', {}, h('strong', {}, 'Or use the meeting ID. '), 'Paste the ', h('strong', {}, 'Meeting ID'), ' (9–11 digits) and its ', h('strong', {}, 'Passcode'), '. A link with ', h('code', {}, '?pwd=…'), ' already carries the passcode.'),
+        h('span', {}, h('strong', {}, 'Let it in. '), 'If the meeting has a waiting room, open ', h('strong', {}, 'Participants'), ' and press ', h('strong', {}, 'Admit'), ' next to Buddy.'),
+      ),
+      h('p', { class: 'hint' }, 'Needs: joining from a web browser allowed, and guests without a Zoom sign-in allowed (Zoom web settings: “Only authenticated users can join meetings” off; the browser join link on). Buddy joins through Zoom’s web client. Zoom joining is written but not yet tested in a real meeting: if Buddy doesn’t appear, check its log.'),
+    ),
+
+    helpSection('during', 'notes', 'During and after the meeting',
+      bullets(
+        h('span', {}, 'Open the meeting from ', h('strong', {}, 'Meetings'), ' to follow along: the transcript fills in as people talk, about half a minute behind.'),
+        h('span', {}, 'Press ', h('strong', {}, 'Stop'), ' to make it leave. It also leaves by itself when the meeting ends.'),
+        h('span', {}, 'A minute or so after it leaves, the ', h('strong', {}, 'Notes'), ' tab has a summary, decisions and action items. Copy or download them from there.'),
+        h('span', {}, 'When it’s let in, it posts in the meeting’s chat that the meeting is being recorded, and welcomes anyone who joins later with the same notice.'),
+        h('span', {}, 'It also posts the notes in the ', h('strong', {}, 'meeting’s chat'), ' as it leaves (when everyone else has gone, or you press Stop), so everyone gets them. If the organiser ends the meeting for everyone, it is removed at once; with Microsoft sign-in set up, Buddy then posts them afterwards as you. Say or write “Buddy, recap” at any point to get the notes so far in the chat, before anyone ends the meeting.'),
+        h('span', {}, 'What people write in the meeting’s chat is read as the meeting goes and included in the notes; it’s on the ', h('strong', {}, 'Chat'), ' tab.'),
+        h('span', {}, 'What’s shared on screen (slides, documents) is read each time it changes and included in the notes, under “What was shown”; the pictures are on the ', h('strong', {}, 'Screen'), ' tab. When it talks back, you can ask it about what’s on screen. Turn this off in Settings.'),
+      )),
+
+    ...(desktop ? [helpSection('talk', 'voice', 'Talking to Buddy',
+      h('p', {}, 'The robot on your desktop is also an assistant you can talk to. It answers out loud, using the AI service in your setup file, and can do things on your computer.'),
+      bullets(
+        h('span', {}, h('strong', {}, 'Ctrl+Alt+B'), ', from anywhere: the robot walks on and listens. Say what you want; it knows when you have finished, or press Ctrl+Alt+B again to send it early.'),
+        h('span', {}, h('strong', {}, 'Click the robot'), ' whenever it is on screen, or press ', h('strong', {}, 'Ask again'), ' after an answer.'),
+        h('span', {}, h('strong', {}, 'Type to it'), ' in the box at the bottom of its speech bubble, and press Enter. It answers the same way, out loud and in the bubble, and can do everything below.'),
+        h('span', {}, h('strong', {}, '“Hey Buddy”'), ', hands-free: switch on ', h('strong', {}, 'Listen for “Hey Buddy”'), ' from the tray icon, under Robot companion. Only what follows its name is for it. It is off by default: while it is on, the microphone stays open and each sentence it hears goes to the transcription service to check for its name (a few cents an hour). It pauses while Buddy is recording one of your meetings.'),
+      ),
+      h('div', { class: 'help-table-wrap' }, h('table', { class: 'help-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Say'), h('th', {}, 'What it does'))),
+        h('tbody', {}, [
+          ['“Take a screenshot”', 'Saves the screen you are working on to Pictures\\Buddy and copies it, ready to paste. The robot is never in it.'],
+          ['“Record my screen” … “Stop recording”', 'Saves a video (no sound) to Videos\\Buddy and opens the folder. It stops by itself after an hour; Stop screen recording is also in the tray menu.'],
+          ['“What’s this error on my screen?”', 'Looks at your screen and explains. Needs Azure OpenAI, OpenAI or Claude in the setup file.'],
+          ['“What did we decide this morning?”', 'Answers from your meetings’ notes. If it isn’t in them, it says so.'],
+          ['“Join the meeting I copied at 3pm, notes only”', 'Sends Buddy to the Teams, Meet or Zoom link on your clipboard, now or at that time.'],
+          ['“Stop the meeting”', 'Makes Buddy leave the meeting it is in and write the notes.'],
+          ['“Remind me in 20 minutes to call Alex”', 'The robot comes back then with the reminder.'],
+          ['“Pause water reminders for an hour”', 'Pauses that wellbeing reminder (or all of them).'],
+          ['“Check Google News” / “Any news about the All Blacks?”', 'Reads the latest headlines from Google News and tells you the main stories.'],
+          ['“What’s the weather in Auckland tomorrow?”', 'Searches the web, reads the top results, and answers with where it found it. “Open the first one” opens a result in your browser.'],
+          ['“Find the budget spreadsheet I worked on last month” / “Which documents mention Harbour Street?”', 'Searches your files, by name and by what is inside them, and shows the best ten, numbered.'],
+          ['“Summarise the second one” / “When does the lease in number 3 end?”', 'Reads up to three of the files it found and answers from them.'],
+          ['“Open the first one” / “Show me where it is”', 'Opens the file in its own app, or shows it in its folder.'],
+          ['Anything else', 'Answered briefly by the AI in your setup file, looked up on the web when it needs to be.'],
+        ].map(([say, does]) => h('tr', {}, h('td', {}, say), h('td', {}, does)))))),
+      h('h3', {}, 'Your files'),
+      bullets(
+        h('span', {}, h('strong', {}, 'How it searches: '), 'with the Windows Search index (the one the Start menu uses), so it finds words inside documents in about a second. If Windows indexing is off, it matches file names in Desktop, Documents, Downloads and OneDrive.'),
+        h('span', {}, h('strong', {}, 'What it can read: '), 'Word, Excel and PowerPoint files, PDFs and text files. Pictures are read by an AI that can see images. Old .doc, .xls and .ppt files, and scanned PDFs, have no text it can read: save them in the new format first.'),
+        h('span', {}, h('strong', {}, 'Where it looks: '), 'only your own user folder, OneDrive included. It never lists, reads or opens app data, hidden folders, or files that may hold keys or passwords (such as .env, .pem and .kdbx files, or names with “password”, “credential” or “secret”). Programs and scripts are shown in their folder, never run.'),
+        h('span', {}, h('strong', {}, 'Where the text goes: '), 'a file it reads goes to the AI in your setup file, the same one that writes your notes (about 24,000 characters at most; a long file is answered from its first part). With Ollama it never leaves your computer.'),
+      ),
+      h('p', { class: 'hint' }, 'What you say is sent to the transcription service and the AI in your setup file, the same ones that write the meeting notes. Only a Teams, Meet or Zoom link is ever read from your clipboard.'))] : []),
+
+    helpSection('heartbeat', 'heartbeat', 'Heartbeat: what needs you',
+      h('p', {}, 'Heartbeat checks your work in the background, every hour from 7am to 6pm on weekdays, and keeps a list on the ', h('a', { href: '#/heartbeat' }, 'Heartbeat'), ' page: P0 for today, P1 for this week, P2 good to know. Each has where it came from, how sure it is, and one next step. For a P0 the robot walks over.'),
+      bullets(
+        h('span', {}, h('strong', {}, 'Switch it on '), 'on the Heartbeat page, or press Check now. It is off until you do.'),
+        h('span', {}, h('strong', {}, 'Talk to it: '), 'ask the robot “what needs me today?”, “check my stuff”, or “I’ve done the lease one”. After a check it comes back and tells you what it found.'),
+        h('span', {}, h('strong', {}, 'What it reads: '), 'your meetings’ notes in Buddy, and, once you press ', h('strong', {}, 'Connect Outlook and Teams'), ', new mail, the mail you sent (to see what you already answered), the next two days of your calendar and your recent Teams chats.'),
+        h('span', {}, h('strong', {}, 'It only reads. '), 'Buddy never sends, replies, accepts or deletes anything for Heartbeat: the code only reads, and the AI only writes the list.'),
+        h('span', {}, h('strong', {}, 'Done or Not needed '), 'clears an item. Each night it looks back at what you finished and what you turned down, and ranks the rest to match.'),
+        h('span', {}, h('strong', {}, 'Where it goes: '), 'what it reads is sent to the AI in your setup file, like your meeting notes. With Claude Code it runs on your own Claude subscription; with Ollama nothing leaves the computer.'),
+      ),
+      h('p', { class: 'hint' }, 'Reading mail, the calendar and chats needs Microsoft sign-in (MS_CLIENT_ID), with the delegated permissions Mail.Read, Calendars.Read and Chat.Read on the app registration.')),
+
+    helpSection('settings', 'settings', 'Settings',
+      h('p', {}, 'Settings choose which services do the work. They apply to every meeting from now on.'),
+      bullets(
+        h('span', {}, h('strong', {}, 'What it costs: '), 'an estimate per meeting-hour, from the choices below. Every (i) explains its option.'),
+        h('span', {}, h('strong', {}, 'Who writes the transcript: '), 'Azure AI Speech is the usual choice. Only services in your setup file can be chosen.'),
+        h('span', {}, h('strong', {}, 'Who writes the notes: '), 'Azure OpenAI, or Claude. If one fails, the others are tried.'),
+        h('span', {}, h('strong', {}, 'Talking back: '), 'on or off by default, the voice, and how much of the meeting it remembers when it answers.'),
+        h('span', {}, h('strong', {}, 'One Buddy per meeting: '), 'sending Buddy to a meeting it’s already in opens that one instead.'),
+        h('span', {}, h('strong', {}, 'During and after the meeting: '), 'whether it tells people in the chat that it’s recording, whether it reads what’s shared on screen, and whether it posts the notes in the meeting’s chat as it leaves.'),
+      )),
+
+    helpSection('setup', 'lock', 'What Buddy needs (for whoever sets it up)',
+      h('p', {}, 'Buddy needs one ', h('strong', {}, 'setup file'), ' with the keys for the AI services it uses: a plain text file, one setting per line, like ', h('code', {}, 'AZURE_SPEECH_REGION=westus2'), '. Each person loads it once from the tray icon (', h('strong', {}, 'Load setup file…'), '); Buddy keeps a copy in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\notetaker.env' : 'server/.env'), '. ',
+        h('strong', {}, 'It contains keys: '), 'send it to people directly (not to a group or channel), and make a new one if a key changes.'),
+
+      ...(desktop ? [
+        h('h3', {}, 'Built in, free'),
+        bullets(
+          h('span', {}, h('strong', {}, 'Whisper '), 'writes the transcripts and hears you when you talk to the robot, on this computer. No key, and the audio never leaves the computer. It starts when first needed and stops after ten quiet minutes.'),
+          h('span', {}, h('strong', {}, 'Kokoro '), 'is the speaking voice, for the robot and for Buddy in meetings: natural, with 28 voices to choose from in Settings. Also on this computer, and free.'),
+          h('span', {}, 'They are used before any paid service, unless Settings chooses another. Azure AI Speech is still better at telling speakers apart by voice.'),
+        ),
+      ] : []),
+
+      h('h3', {}, 'Required'),
+      h('div', { class: 'help-table-wrap' }, h('table', { class: 'help-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Setting'), h('th', {}, 'What it is for, and without it'))),
+        h('tbody', {},
+          ...(desktop ? [] : [setupRow('TRANSCRIBE_PROVIDER, AZURE_SPEECH_KEY, AZURE_SPEECH_REGION', 'The transcript (speech to text), from Azure AI Speech: the key and region of your Speech resource (Azure portal → the resource → Keys and Endpoint). Without it: meetings are recorded but there is no transcript or notes. OpenAI (OPENAI_API_KEY) or a Whisper server (WHISPER_URL) also work.', 'azure-speech, westus2')]),
+          setupRow('SUMMARY_PROVIDER, AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, AZURE_OPENAI_CHAT_DEPLOYMENT', `The notes, and Buddy’s answers when you talk or type to it. ${desktop ? 'Free: a signed-in Claude Code on this computer (no settings needed), or Ollama. With keys: ' : ''}Azure OpenAI (the endpoint, key and the name of the chat model deployment), Claude (ANTHROPIC_API_KEY) or OpenAI. Without any of them: ${desktop ? 'transcripts, but ' : ''}no notes, and the robot cannot answer.`, 'azure-openai'),
+        ))),
+
+      h('h3', {}, 'Optional'),
+      h('div', { class: 'help-table-wrap' }, h('table', { class: 'help-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Setting'), h('th', {}, 'What it adds'))),
+        h('tbody', {},
+          setupRow('AZURE_REALTIME_ENDPOINT, AZURE_REALTIME_API_KEY, AZURE_REALTIME_DEPLOYMENT', 'Talking back in meetings in about a second, with an Azure OpenAI realtime deployment (in a region that offers it, such as East US 2). Without it, talking back takes 3 seconds or more.', 'gpt-realtime'),
+          setupRow('AZURE_SPEECH_KEY, AZURE_SPEECH_REGION', desktop ? 'Azure’s transcripts and voices instead of the built-in ones (choose them in Settings). Better at telling speakers apart; charged per hour.' : 'Gives Buddy a natural voice. Without it, the robotic Windows voice is used.'),
+          setupRow('A model that can read images', 'Reading shared screens and “what’s on my screen?”: Azure OpenAI, OpenAI or Claude (ANTHROPIC_API_KEY). Ollama and Claude Code cannot read images.'),
+          setupRow('MS_CLIENT_ID, MS_TENANT_ID', 'Microsoft sign-in: people sign in with their work account, can import Teams chats, and the notes are posted in the meeting chat even when the organiser ends the meeting for everyone. Needs an app registration in Entra (see the README).'),
+          setupRow('ALLOWED_USERS, ADMIN_EMAILS', 'With sign-in: the only people who may sign in, and who may change Settings (emails, comma-separated).'),
+          setupRow('DATA_KEY', 'Encrypts the stored Microsoft sign-in token: 32 random bytes, base64. Never change it once set.'),
+          setupRow('NEWS_REGION, NOTES_TIMEZONE', 'The country for news, and the time zone for dates in the notes. Otherwise taken from this computer’s time zone.', 'NZ'),
+          setupRow('BOT_MAX_CONCURRENT, BOT_MAX_MINUTES, BOT_ADMIT_TIMEOUT_S', 'Limits: meetings at once on this computer, the longest meeting (default 240 minutes), and how long to wait in a lobby (default 300 seconds).', '3'),
+        ))),
+      h('p', { class: 'hint' }, 'News and web look-ups need no keys.'),
+
+      h('h3', {}, 'What Buddy finds by itself'),
+      h('p', {}, 'Each time it starts, Buddy checks which services are available and uses the best of them; ', h('strong', {}, 'Settings'), ' shows each as Ready or Not set up.'),
+      bullets(
+        h('span', {}, h('strong', {}, 'Claude Code '), 'is found automatically: if it is installed and signed in on this computer, Buddy can use it with that person’s own Claude login, no key needed. The Claude desktop chat app on its own does not count.'),
+        h('span', {}, h('strong', {}, 'Services with keys '), '(Azure Speech, Azure OpenAI, OpenAI, Claude API, Azure Realtime) are used as soon as their keys are in the setup file.'),
+        h('span', {}, h('strong', {}, 'Ollama '), 'is listed in Settings when it is running; pick a model there to use it.'),
+        h('span', {}, h('strong', {}, 'Whisper and Kokoro on this computer '), desktop ? 'are built into the app, so they are always there.' : 'only when WHISPER_URL is set and a Whisper server is running.'),
+        h('span', {}, h('strong', {}, 'The order it picks in, '), 'unless Settings chooses: notes and answers from the Claude API, then OpenAI, Azure OpenAI, Claude Code, Ollama; transcripts from Whisper on this computer, then OpenAI, Azure OpenAI, Azure Speech.'),
+        h('span', {}, h('strong', {}, 'If one fails '), '(an expired login, Ollama not running, a wrong key), the next available one is tried, so a meeting is not left without notes. Keys are only checked when first used, so a wrong key shows up then, not when Buddy starts.'),
+      ),
+
+      h('h3', {}, 'Using Claude Code instead of keys'),
+      bullets(
+        h('span', {}, 'With Claude Code signed in and no other AI key, Buddy writes notes and answers questions with it automatically.'),
+        desktop
+          ? h('span', {}, 'With the built-in Whisper and Kokoro, that is all of Buddy at no cost beyond the Claude subscription.')
+          : h('span', {}, h('strong', {}, 'It cannot turn speech into text: '), 'meetings, and talking to the robot by voice, still need a transcription service. Typing to the robot works with Claude Code alone.'),
+        h('span', {}, h('strong', {}, 'It cannot read images, '), 'and it is slower (about 15 seconds an answer, against about 5 for Azure OpenAI). It uses that person’s own Claude subscription; for a team, a Claude API key is faster and billed to the company.'),
+      ),
+
+      h('h3', {}, 'On this computer'),
+      bullets(
+        h('span', {}, 'Windows with Microsoft Edge (Buddy joins meetings through it).'),
+        h('span', {}, 'The microphone allowed for desktop apps (Windows Settings → Privacy & security → Microphone), to talk to the robot.'),
+        h('span', {}, 'The computer on and awake while Buddy is in a meeting. Buddy keeps it from sleeping and starts with Windows.'),
+      ),
+      h('p', { class: 'hint' }, 'The README in the repository has step-by-step instructions for each service, and a prompt that has an AI agent create the Azure resources for you.')),
+
+    helpSection('files', 'download', 'Where your files are',
+      h('p', {}, 'Everything about a meeting stays on ', desktop ? 'this computer' : 'the server', ', in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\recordings' : folder), ', one folder per meeting', desktop ? ' (tray icon → Open recordings folder)' : '', ':'),
+      bullets(
+        h('span', {}, 'the audio, in 25-second pieces'),
+        h('span', {}, h('code', {}, 'transcript.txt'), ', ', h('code', {}, 'summary.md'), ' (the notes), and what was said to Buddy (', h('code', {}, 'conversation.jsonl'), ')'),
+        h('span', {}, 'who was there, and Buddy’s own log'),
+      ),
+      h('p', {}, 'Nothing is stored in the cloud. To transcribe and write notes, the audio goes to Azure AI Speech and the transcript to Azure OpenAI (or Claude), under the keys in your setup file. Deleting a meeting in Buddy deletes its folder.')),
+
+    helpSection('trouble', 'tip', 'When something goes wrong',
+      bullets(
+        h('span', {}, h('strong', {}, 'It never shows up in the lobby. '), 'Give it a minute. Check the link is the meeting’s join link, not a chat link, and the passcode if there is one. On the meeting’s page, open ', h('strong', {}, 'Technical details'), ' at the bottom: its log says what it saw.'),
+        h('span', {}, h('strong', {}, 'Nobody let it in. '), 'It waits five minutes in the lobby, then gives up. Press ', h('strong', {}, 'Try again'), ' on the meeting’s page.'),
+        h('span', {}, h('strong', {}, '“Transcripts are switched off.” '), 'No transcription key: load the setup file again from the tray icon.'),
+        h('span', {}, h('strong', {}, 'It doesn’t answer when spoken to. '), 'Check Talk back was on for that meeting, and say its name at the start of the sentence.'),
+        desktop && h('span', {}, h('strong', {}, 'The robot doesn’t hear you. '), 'In Windows Settings → Privacy & security → Microphone, allow desktop apps to use the microphone. If Ctrl+Alt+B does nothing, another app may already use it: use ', h('strong', {}, 'Talk to Buddy'), ' in the tray menu instead.'),
+        h('span', {}, h('strong', {}, 'Buddy won’t start. '), 'Quit it from the tray icon and open it again. What it was doing is in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\buddy.log' : 'the server’s log'), '; send that file to whoever looks after Buddy.'),
+      )),
+  )
+
+  // The contents links scroll within the page rather than changing the route.
+  for (const a of view.querySelectorAll('.help-contents a')) {
+    a.addEventListener('click', e => {
+      e.preventDefault()
+      document.getElementById(a.dataset.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Routing
+
+// Who is signed in (null until loaded). Without Microsoft sign-in set up,
+// everyone is the one local user.
+let authState = null
+
+async function loadAuth() {
+  try { authState = await api('/api/auth/status') } catch { authState = null }
+  return authState
+}
+
+function renderAuth() {
+  const slot = document.getElementById('auth')
+  const nav = document.querySelector('.top nav')
+  const settingsLink = document.querySelector('.top nav a[href="#/settings"]')
+  slot.replaceChildren()
+  const signedIn = Boolean(authState?.signedIn)
+  nav.hidden = !signedIn
+  if (settingsLink) settingsLink.hidden = !authState?.user?.admin && authState?.configured
+  if (!authState?.configured || !signedIn) return
+  const out = h('button', { class: 'auth-out', type: 'button', 'aria-label': 'Sign out', title: 'Sign out' }, icon('signOut'))
+  out.addEventListener('click', async () => {
+    await api('/api/auth/logout', { method: 'POST' }).catch(() => {})
+    authState = null
+    location.hash = '#/'
+    route()
+  })
+  slot.append(h('span', { class: 'auth-chip in', title: authState.user?.email || '' }, icon('microsoft'),
+    h('span', { class: 'auth-name' }, authState.user?.name || 'Signed in'), out))
+}
+
+/** Before anything else: sign in with your work account. */
+function renderSignIn() {
+  document.title = 'Sign in · Buddy'
+  const back = encodeURIComponent(location.hash && location.hash !== '#/signin-failed' ? `/${location.hash}` : '/')
+  view.replaceChildren(h('section', { class: 'card signin-card', 'aria-labelledby': 'signin-title' },
+    h('span', { class: 'brand-mark big', 'aria-hidden': 'true' }, icon('brand')),
+    h('h1', { id: 'signin-title' }, 'Sign in to Buddy'),
+    h('p', { class: 'muted' }, 'Use your work account, the one you use for Outlook and Teams.'),
+    h('a', { class: 'btn primary signin-btn', href: `/api/auth/login?returnTo=${back}` }, icon('microsoft'), 'Sign in with Microsoft'),
+    h('p', { class: 'hint' }, 'You’ll see only the meetings you sent Buddy to.')))
+}
+
+async function route() {
+  if (location.hash === '#/signin-failed') {
+    toast('Sign-in didn’t complete. Try again, or ask whoever runs Buddy.')
+    history.replaceState(null, '', '#/')
+  }
+  clearTimeout(pollTimer)
+  const token = ++renderToken
+  if (!authState?.signedIn) await loadAuth()
+  if (token !== renderToken) return
+  renderAuth()
+  if (authState?.configured && !authState.signedIn) {
+    notices.replaceChildren()
+    return renderSignIn()
+  }
+  const m = /^#\/meetings\/([\w-]+)$/.exec(location.hash)
+  const onSettings = location.hash === '#/settings'
+  const onHelp = location.hash === '#/help'
+  const onHeartbeat = location.hash === '#/heartbeat'
+  for (const link of document.querySelectorAll('.top nav a')) {
+    const here = onSettings ? link.hash === '#/settings' : onHelp ? link.hash === '#/help' : onHeartbeat ? link.hash === '#/heartbeat' : link.hash === '#/' && !m
+    if (here) link.setAttribute('aria-current', 'page')
+    else link.removeAttribute('aria-current')
+  }
+  refreshNotices()
+  if (m) {
+    renderMeeting(m[1], token, true)
+  } else if (onSettings) {
+    document.title = 'Settings · Buddy'
+    view.replaceChildren(h('p', { class: 'muted' }, 'Loading…'))
+    renderSettings(token)
+  } else if (onHelp) {
+    document.title = 'Help · Buddy'
+    renderHelp(token)
+  } else if (onHeartbeat) {
+    document.title = 'Heartbeat · Buddy'
+    view.replaceChildren(h('p', { class: 'muted' }, 'Loading…'))
+    renderHeartbeat(token)
+  } else {
+    selectedTab = 'notes'
+    document.title = 'Buddy'
+    view.replaceChildren()
+    renderHome(token)
+  }
+  view.focus({ preventScroll: true })
+}
+
+window.addEventListener('hashchange', () => { selectedTab = 'notes'; route() })
+route()

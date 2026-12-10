@@ -1,0 +1,574 @@
+// What happens to a meeting's audio after it lands: transcribe each segment as
+// it arrives, notice when someone speaks to the bot, and summarise the whole
+// thing when the meeting ends.
+//
+// Everything is read back from the meeting's files rather than held in
+// memory, so a summary written after a server restart still covers the whole
+// meeting and not only the part since the restart. The live part (segments,
+// mentions, replies) runs where the meeting's audio lands; writing the notes
+// can run anywhere, reading the files from Blob Storage when hosted.
+
+import { readImportedChat } from './teamschat.js'
+import { writeFile, appendFile, rm, mkdir, readdir } from 'node:fs/promises'
+import path from 'node:path'
+import { transcribeSegment } from './transcribe.js'
+import { summarise } from './summarise.js'
+import { mentions, namePattern, extractRequests, converse } from './requests.js'
+import { synthesize } from './tts.js'
+import * as store from './store.js'
+import * as files from './files.js'
+import { HOSTED } from './config.js'
+import { participantNames, attributeTranscript, nameTheOnlyPerson, transcriptLine } from './speakers.js'
+import { startTasks } from './tasks.js'
+import { EventEmitter } from 'node:events'
+
+// What a newly read screen showed, for the live conversation: the voice model
+// cannot see, so it is told (see realtime.js) and can answer about it.
+export const screens = new EventEmitter()
+export function screenSeen(meetingId, text) {
+  screens.emit('seen', meetingId, text)
+}
+
+const readLines = async (meetingId, name) => ((await readText(meetingId, name)) || '').split('\n')
+  .flatMap(line => { try { return line.trim() ? [JSON.parse(line)] : [] } catch { return [] } })
+
+/** What was shown on screen: [{ at, file, text }], oldest first. */
+export const readScreens = meetingId => readLines(meetingId, 'screens.jsonl')
+
+/** Messages the bot saw in the meeting's own chat: [{ at, from, text }]. */
+export const readMeetingChat = meetingId => readLines(meetingId, 'meeting-chat.jsonl')
+
+// Per meeting, a promise chain: segments are transcribed one at a time, in
+// order, because a transcript stitched out of order is worse than one that
+// lands a few seconds late.
+const chains = new Map()
+
+// Per meeting, what is needed to answer "did someone just ask me something?":
+// the recent segments' text, the segments where the bot's name came up and
+// have not been looked at yet, and a chain for those model calls — kept apart
+// from transcription so a slow model never holds up the transcript.
+const live = new Map()
+
+function liveState(meetingId) {
+  let state = live.get(meetingId)
+  if (!state) {
+    state = { texts: new Map(), pending: [], asks: Promise.resolve() }
+    live.set(meetingId, state)
+  }
+  return state
+}
+
+const botNameOf = meetingId => store.cached(meetingId)?.botName || 'Buddy'
+
+export function queueTranscription(meetingId, file, segment, speechContext = null) {
+  const previous = chains.get(meetingId) || Promise.resolve()
+  const next = previous.then(async () => {
+    try {
+      // Spelling hints for the transcriber can be everyone ever seen; deciding
+      // who "the only other person" is uses only the people steadily there.
+      const people = await steadyAttendees(meetingId)
+      const names = [botNameOf(meetingId), 'Buddy', 'Notetaker', ...new Set([...people, ...(speechContext?.participantNames || [])])]
+      const result = await transcribeSegment(file, { names, detailed: true })
+      const text = result?.text
+      if (!text) return
+      const turns = nameTheOnlyPerson(attributeTranscript(result, speechContext, segment), people, [botNameOf(meetingId), 'Buddy', 'Notetaker'])
+      await appendFile(path.join(store.meetingDir(meetingId), 'transcript-turns.jsonl'), turns.map(t => JSON.stringify(t)).join('\n') + '\n')
+      await appendFile(path.join(store.meetingDir(meetingId), 'transcript.txt'), turns.map(transcriptLine).join('\n') + '\n')
+      console.log(`[stt]   ${meetingId} #${segment} ${text.length} chars`)
+      noticeRequests(meetingId, segment, turns.map(transcriptLine).join('\n'))
+    } catch (e) {
+      // A hole in the transcript is survivable; failing the upload is not.
+      console.error(`[stt]   ${meetingId} #${segment} failed: ${e.message}`)
+    }
+  })
+  chains.set(meetingId, next)
+  return next
+}
+
+/**
+ * Called with each new piece of transcript. A mention is not looked at the
+ * moment it lands: "Notetaker, action item —" often finishes in the next
+ * segment, so it waits for one more segment (or the end of the meeting) to
+ * have the rest of the sentence. Back-to-back mentions wait together and are
+ * looked at in one go, so a request spanning two segments is found once.
+ */
+function noticeRequests(meetingId, segment, text) {
+  const state = liveState(meetingId)
+  state.texts.set(segment, text)
+  const botName = botNameOf(meetingId)
+  // In a talking meeting the live listener answers people (see
+  // queueUtterance); segments are only for the transcript.
+  if (talks(meetingId)) return
+  const mentioned = mentions(text, botName)
+
+  if (mentioned) state.pending.push(segment)
+  if (!state.pending.length) return
+
+  // In a conversation, answer as soon as the question looks finished rather
+  // than waiting a whole segment: if the name is followed by a few words, the
+  // question is probably all here. "TestBot, …" at the very end waits.
+  const talking = talks(meetingId)
+  const tail = mentioned ? text.split(namePattern(botName)).pop().trim().split(/\s+/).filter(Boolean).length : 0
+  const finished = talking && mentioned && tail >= 4
+
+  // Otherwise flush when the run of mentions ends, or has grown long enough
+  // that the page should not wait any longer to show what was asked.
+  if (finished || !mentioned || state.pending.length >= 4) {
+    const run = state.pending
+    state.pending = []
+    queueRequestCheck(meetingId, run, segment)
+  }
+}
+
+/** Whether this meeting's bot answers out loud. */
+const talks = meetingId => Boolean(store.cached(meetingId)?.talk)
+
+// Replies waiting for the bot to fetch and speak, per meeting. Small and
+// short-lived: a reply nobody collects within a minute is no longer a reply.
+const speech = new Map()
+
+const fresh = i => i.keep || Date.now() - i.at < 60000
+// Bots waiting for something to say: resolved the moment a reply is ready.
+const listeners = new Map()
+
+function queueSpeech(meetingId, item) {
+  const list = (speech.get(meetingId) || []).filter(fresh)
+  list.push({ ...item, at: Date.now() })
+  speech.set(meetingId, list.slice(-5))
+  const wake = listeners.get(meetingId)
+  if (wake) { listeners.delete(meetingId); wake() }
+}
+
+/** The next reply for the bot to say, or null. */
+export function takeSpeech(meetingId) {
+  const list = (speech.get(meetingId) || []).filter(fresh)
+  const next = list.shift() || null
+  speech.set(meetingId, list)
+  return next
+}
+
+/**
+ * Wait up to `ms` for a reply, so the bot hears about it the instant it is
+ * ready instead of on its next poll.
+ */
+export function waitForSpeech(meetingId, ms) {
+  const now = takeSpeech(meetingId)
+  if (now) return Promise.resolve(now)
+  return new Promise(resolve => {
+    const timer = setTimeout(() => { listeners.delete(meetingId); resolve(null) }, ms)
+    listeners.get(meetingId)?.()
+    listeners.set(meetingId, () => { clearTimeout(timer); resolve(takeSpeech(meetingId)) })
+  })
+}
+
+/**
+ * Make the hello while the bot is still joining, so it plays the moment the
+ * bot is let in rather than several seconds later.
+ */
+export async function prepareGreeting(meetingId) {
+  if (!talks(meetingId)) return
+  const text = 'Hi'
+  try {
+    const { provider, voice, audio } = await synthesize(text)
+    queueSpeech(meetingId, { audio, text, keep: true })
+    await appendFile(path.join(store.meetingDir(meetingId), 'conversation.jsonl'),
+      JSON.stringify({ at: new Date().toISOString(), heard: '(joined the meeting)', reply: text, voice: `${provider}:${voice}` }) + '\n')
+  } catch (e) {
+    console.error(`[say]   ${meetingId} hello failed: ${e.message}`)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Live conversation. The bot posts each utterance the moment the speaker
+// pauses; this transcribes it, and if the bot was addressed, answers at once.
+
+const utterChains = new Map()
+const recentSpeech = new Map()   // meetingId -> [{ at, text }], the last few
+const waitingForRest = new Map() // meetingId -> { text, timer }: "Notetaker…" then a pause
+
+export function queueUtterance(meetingId, audio) {
+  const heardAt = Date.now()
+  const previous = utterChains.get(meetingId) || Promise.resolve()
+  const next = previous.then(() => handleUtterance(meetingId, audio, heardAt)).catch(e =>
+    console.error(`[live]  ${meetingId} failed: ${e.message}`))
+  utterChains.set(meetingId, next)
+  return next
+}
+
+async function handleUtterance(meetingId, audio, heardAt) {
+  const dir = path.join(store.meetingDir(meetingId), 'live')
+  await mkdir(dir, { recursive: true })
+  const file = path.join(dir, `${heardAt}.wav`)
+  await writeFile(file, audio)
+  const botName = botNameOf(meetingId)
+  let text
+  try {
+    text = await transcribeSegment(file, { names: [botName, 'Buddy', 'Notetaker', ...(await readAttendees(meetingId))] })
+  } finally {
+    // Keep the last few for troubleshooting; they go when the meeting does.
+    const kept = (await readdir(dir)).filter(f => f.endsWith('.wav')).sort()
+    for (const old of kept.slice(0, -10)) await rm(path.join(dir, old), { force: true })
+  }
+  const sttMs = Date.now() - heardAt
+  if (!text) { console.log(`[live]  ${meetingId} heard nothing it could transcribe (${path.basename(file)})`); return }
+  console.log(`[live]  ${meetingId} heard "${text.slice(0, 120)}" (${sttMs}ms)`)
+
+  const recent = recentSpeech.get(meetingId) || []
+  recent.push({ at: heardAt, text })
+  recentSpeech.set(meetingId, recent.slice(-20))
+
+  // "Notetaker," … pause … "what did we decide?" arrives as two utterances.
+  const held = waitingForRest.get(meetingId)
+  if (held) {
+    clearTimeout(held.timer)
+    waitingForRest.delete(meetingId)
+    return respond(meetingId, `${held.text} ${text}`, heardAt, sttMs)
+  }
+  // The name usually arrives garbled (the audio clips the start of a
+  // sentence), so an exact match cannot be the gate. Anything of a few words
+  // goes to the model, which decides whether it was said to the bot.
+  if (!mentions(text, botName)) {
+    if (text.split(/\s+/).filter(Boolean).length >= 3) return respond(meetingId, text, heardAt, sttMs)
+    return
+  }
+
+  const after = text.split(namePattern(botName)).pop().trim().split(/\s+/).filter(Boolean).length
+  if (after < 2) {
+    // Only the name so far: give the rest of the sentence up to 2 seconds.
+    const timer = setTimeout(() => {
+      waitingForRest.delete(meetingId)
+      queueUtteranceWork(meetingId, () => respond(meetingId, text, heardAt, sttMs))
+    }, 2000)
+    waitingForRest.set(meetingId, { text, timer })
+    return
+  }
+  return respond(meetingId, text, heardAt, sttMs)
+}
+
+function queueUtteranceWork(meetingId, work) {
+  const previous = utterChains.get(meetingId) || Promise.resolve()
+  utterChains.set(meetingId, previous.then(work).catch(e => console.error(`[live]  ${meetingId} failed: ${e.message}`)))
+}
+
+async function respond(meetingId, text, heardAt, sttMs) {
+  const botName = botNameOf(meetingId)
+  const transcriptSoFar = (await readTranscript(meetingId)) || ''
+  const recent = (recentSpeech.get(meetingId) || []).filter(r => r.at < heardAt).map(r => r.text).join(' ')
+  const llmStart = Date.now()
+  const { provider, reply, requests } = await converse({
+    botName,
+    attendees: await readAttendees(meetingId),
+    earlier: `${transcriptSoFar.slice(-3000)}\n${recent}`,
+    text,
+  })
+  const llmMs = Date.now() - llmStart
+  await saveRequests(meetingId, requests, 0)
+  if (reply) {
+    const ttsStart = Date.now()
+    await speak(meetingId, text, reply, { timing: { sttMs, llmMs, provider } })
+    console.log(`[live]  ${meetingId} answered in ${Date.now() - heardAt}ms after the pause (transcribe ${sttMs}, think ${llmMs}, voice ${Date.now() - ttsStart})`)
+  }
+}
+
+/** What was said to the bot and what it said back. */
+export async function readConversation(meetingId) {
+  const log = await readText(meetingId, 'conversation.jsonl')
+  if (!log) return []
+  return log.split('\n').filter(l => l.trim()).flatMap(line => {
+    try { return [JSON.parse(line)] } catch { return [] }
+  })
+}
+
+/**
+ * One model call for a run of mentions, with a segment of context either side.
+ * Consecutive mentions share a call so the same request is not found twice.
+ */
+function queueRequestCheck(meetingId, segments, through) {
+  const state = liveState(meetingId)
+  state.asks = state.asks.then(async () => {
+    const first = Math.min(...segments)
+    const last = Math.max(...segments)
+    const text = (n) => state.texts.get(n) || ''
+    const window = []
+    for (let n = first; n <= last; n++) window.push(text(n))
+
+    try {
+      const botName = botNameOf(meetingId)
+      const attendees = await readAttendees(meetingId)
+      const after = through > last ? text(last + 1) : ''
+      let provider, requests, reply = null
+      if (talks(meetingId)) {
+        const earlier = [...state.texts.entries()].filter(([n]) => n < first).map(([, t]) => t).join(' ')
+        ;({ provider, requests, reply } = await converse({ botName, attendees, earlier, text: window.join(' '), after }))
+        if (reply) await speak(meetingId, window.join(' '), reply)
+      } else {
+        ;({ provider, requests } = await extractRequests({
+          botName, attendees, before: text(first - 1), text: window.join(' '), after,
+        }))
+      }
+      const fresh = await saveRequests(meetingId, requests, first)
+      console.log(`[ask]   ${meetingId} #${first}-${last} — ${fresh.length} request(s)${reply ? ', replied' : ''}${provider ? ` via ${provider}` : ''}`)
+    } catch (e) {
+      // The mention stays in the transcript; the summary can still pick it up.
+      console.error(`[ask]   ${meetingId} #${first}-${last} failed: ${e.message}`)
+    }
+  })
+  return state.asks
+}
+
+/** Keep what was asked for, once: the same words can reach two checks. */
+export async function saveRequests(meetingId, requests, segment) {
+  // Work to do, rather than something to note down: it runs in the background
+  // and its result is posted in the meeting chat (see tasks.js).
+  const work = requests.filter(r => r.kind === 'task')
+  if (work.length) startTasks(meetingId, work, { from: 'speech' }).catch(e => console.error(`[task]  ${meetingId} could not start: ${e.message}`))
+  requests = requests.filter(r => r.kind !== 'task')
+  const seen = await readRequested(meetingId)
+  const key = r => r.text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const known = new Set(seen.map(key))
+  const quotes = new Set(seen.map(r => r.quote).filter(Boolean))
+  const fresh = []
+  for (const r of requests) {
+    if (known.has(key(r)) || (r.quote && quotes.has(r.quote))) continue
+    known.add(key(r)); if (r.quote) quotes.add(r.quote)
+    fresh.push(r)
+  }
+  for (const r of fresh) {
+    await appendFile(
+      path.join(store.meetingDir(meetingId), 'requested.jsonl'),
+      JSON.stringify({ at: new Date().toISOString(), segment, ...r }) + '\n',
+    )
+  }
+  return fresh
+}
+
+/**
+ * Turn a reply into speech, hand it to the bot, and keep a record: in the
+ * conversation log for the page, and in the transcript so the final notes
+ * know what the bot said. The recording never hears the bot itself.
+ */
+async function speak(meetingId, heard, reply, { transcript = true, timing } = {}) {
+  const dir = store.meetingDir(meetingId)
+  const entry = { at: new Date().toISOString(), heard: heard.slice(0, 600), reply, ...(timing ? { timing } : {}) }
+  try {
+    const { provider, voice, audio } = await synthesize(reply)
+    queueSpeech(meetingId, { audio, text: reply })
+    Object.assign(entry, { voice: `${provider}:${voice}` })
+    console.log(`[say]   ${meetingId} — "${reply.slice(0, 80)}" (${provider}, ${audio.length} bytes)`)
+  } catch (e) {
+    entry.error = `Could not speak the reply: ${e.message}`
+    console.error(`[say]   ${meetingId} failed: ${e.message}`)
+  }
+  await appendFile(path.join(dir, 'conversation.jsonl'), JSON.stringify(entry) + '\n')
+  if (transcript) await appendFile(path.join(dir, 'transcript.txt'), `[${botNameOf(meetingId)} replied: ${reply}]\n`)
+}
+
+const readText = (meetingId, name) => files.readText(meetingId, name)
+
+export const readTranscript = id => readText(id, 'transcript.txt')
+export async function readTranscriptTurns(id) {
+  const text = await readText(id, 'transcript-turns.jsonl')
+  return (text || '').split('\n').flatMap(line => { try { return [JSON.parse(line)] } catch { return [] } })
+}
+export const readSummary = id => readText(id, 'summary.md')
+
+/** What people asked the notetaker to record, in the order they asked. */
+export async function readRequested(meetingId) {
+  const log = await readText(meetingId, 'requested.jsonl')
+  if (!log) return []
+  return log.split('\n').filter(l => l.trim()).flatMap(line => {
+    try { return [JSON.parse(line)] } catch { return [] }
+  })
+}
+
+/** Everyone the bot saw at any point, in the order they first appeared. */
+export async function readAttendees(meetingId) {
+  const log = await readText(meetingId, 'participants.jsonl')
+  if (!log) return []
+  const seen = new Set()
+  for (const line of log.split('\n')) {
+    if (!line.trim()) continue
+    try { for (const name of participantNames(JSON.parse(line).participants)) seen.add(name) }
+    catch { /* a torn line from a crash; skip it */ }
+  }
+  return [...seen]
+}
+
+/**
+ * The people who were really there: names seen in at least a third of the
+ * bot's looks at the meeting. Text that flashed past (a pop-up, a link that
+ * happened to sit where a name would) does not count as a person.
+ */
+export async function steadyAttendees(meetingId) {
+  const log = await readText(meetingId, 'participants.jsonl')
+  if (!log) return []
+  const counts = new Map()
+  let looks = 0
+  for (const line of log.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const names = new Set(participantNames(JSON.parse(line).participants))
+      // Nobody at all, not even the bot: the page could not be read, which
+      // says nothing about who was there.
+      if (!names.size) continue
+      looks++
+      for (const name of names) counts.set(name, (counts.get(name) || 0) + 1)
+    } catch { /* a torn line from a crash; skip it */ }
+  }
+  return [...counts].filter(([, n]) => looks < 3 || n / looks >= 1 / 3).map(([name]) => name)
+}
+
+/**
+ * At the end: if one person besides the notetaker was steadily there, the
+ * lines nobody could be sure of are theirs. Rewrites the transcript to say so.
+ */
+async function nameLeftoverLines(meetingId) {
+  const bots = [botNameOf(meetingId), 'Buddy', 'Notetaker'].map(n => n.toLowerCase())
+  const others = (await steadyAttendees(meetingId)).filter(n => !bots.includes(n.toLowerCase()))
+  if (others.length !== 1) return
+  const turns = await readTranscriptTurns(meetingId)
+  if (!turns.some(t => !t.speaker && t.attribution !== 'overlap')) return
+  const named = nameTheOnlyPerson(turns, others, [])
+  await files.writeText(meetingId, 'transcript-turns.jsonl', named.map(t => JSON.stringify(t)).join('\n') + '\n')
+  // transcript.txt also holds the notetaker's own replies, so only the
+  // unnamed lines change.
+  const text = (await readTranscript(meetingId)) || ''
+  await files.writeText(meetingId, 'transcript.txt', text.replace(/^(\[[^\]]*\]) Unknown speaker: /gm, `$1 ${others[0]}: `))
+  console.log(`[stt]   ${meetingId} — unnamed lines given to ${others[0]}, the only other person there`)
+}
+
+// Notes being written, per meeting, so asking twice (the bot's stop and its
+// container exiting, say) writes them once.
+const finishing = new Map()
+
+/**
+ * Finish the transcript and summarise it. Best-effort: if summarisation fails
+ * the transcript is still kept and the meeting still shows as done.
+ */
+export function finish(meetingId) {
+  if (finishing.has(meetingId)) return finishing.get(meetingId)
+  // Hosted, say "still working on it" while the notes are written, so another
+  // copy of the server picks the meeting up if this one dies halfway.
+  const beat = HOSTED ? setInterval(() => store.heartbeat(meetingId).catch(() => {}), 20_000) : null
+  if (HOSTED) store.heartbeat(meetingId).catch(() => {})
+  const run = writeNotes(meetingId).finally(() => { clearInterval(beat); finishing.delete(meetingId) })
+  finishing.set(meetingId, run)
+  return run
+}
+
+/** Everything the notes are written from, as it stands now. */
+async function gatherForNotes(meetingId) {
+  const transcript = (await readTranscript(meetingId)) || ''
+  const bots = [botNameOf(meetingId), 'Buddy', 'Notetaker'].map(n => n.toLowerCase())
+  const attendees = (await steadyAttendees(meetingId)).filter(n => !bots.includes(n.toLowerCase()))
+  const rec = await store.get(meetingId)
+  const requested = await readRequested(meetingId)
+  // The chat the bot read during the meeting, and any imported afterwards
+  // (the same messages can be in both: imported ones win).
+  const imported = await readImportedChat(meetingId)
+  const fromMeeting = await readMeetingChat(meetingId)
+  const known = new Set((imported?.messages || []).map(m => m.text))
+  const messages = [...(imported?.messages || []), ...fromMeeting.filter(m => !known.has(m.text))]
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+  const chat = messages.length ? { ...(imported || {}), messages } : null
+  const shown = await readScreens(meetingId)
+  return { transcript, attendees, requested, chat, shown, rec }
+}
+
+/**
+ * Notes for the meeting so far, without ending it: for someone who asks the
+ * notetaker for a recap while the meeting goes on. Returns the text, or null.
+ */
+export async function writeRecap(meetingId) {
+  await (chains.get(meetingId) || Promise.resolve())
+  const { transcript, attendees, requested, chat, shown, rec } = await gatherForNotes(meetingId)
+  const result = await summarise(transcript, attendees, requested, chat, shown, rec?.recordingSince || rec?.createdAt)
+  if (!result?.text) return null
+  await files.writeText(meetingId, 'recap.md', result.text + '\n')
+  console.log(`[sum]   ${meetingId} — recap so far, by ${result.provider}`)
+  return result.text
+}
+
+async function writeNotes(meetingId) {
+  await (chains.get(meetingId) || Promise.resolve())
+  chains.delete(meetingId)
+
+  // A mention in the very last segment has no next segment to wait for.
+  const state = live.get(meetingId)
+  if (state) {
+    if (state.pending.length) {
+      queueRequestCheck(meetingId, state.pending, Math.max(...state.pending))
+      state.pending = []
+    }
+    await state.asks
+    live.delete(meetingId)
+  }
+
+  await nameLeftoverLines(meetingId).catch(e => console.error(`[stt]   ${meetingId} — could not name leftover lines: ${e.message}`))
+  const { transcript, attendees, requested, chat, shown, rec } = await gatherForNotes(meetingId)
+
+  try {
+    const result = await summarise(transcript, attendees, requested, chat, shown, rec?.recordingSince || rec?.createdAt)
+    if (!result) {
+      console.log(`[sum]   ${meetingId} — summarisation is off, transcript kept`)
+      await store.update(meetingId, { status: 'done', summaryProvider: null })
+      return
+    }
+    await files.writeText(meetingId, 'summary.md', result.text + '\n')
+    console.log(`[sum]   ${meetingId} — summarised by ${result.provider}\n\n${result.text}\n`)
+    await store.update(meetingId, { status: 'done', summaryProvider: result.provider })
+  } catch (e) {
+    console.error(`[sum]   ${meetingId} failed: ${e.message}`)
+    await store.update(meetingId, { status: 'done', summaryError: e.message })
+  }
+}
+
+/**
+ * The bot (or, hosted, its whole runner) is gone while the meeting still looks
+ * active. Keep what it recorded and write the notes; or say it failed.
+ */
+export async function botGone(id, detail = '') {
+  const now = await store.get(id)
+  if (!now) return
+  if (now.status === 'summarising') return finish(id)
+  if (!['starting', 'joining', 'recording'].includes(now.status)) return
+  if (now.segments > 0) {
+    // It recorded something, then vanished.
+    const moved = await store.transition(id, ['starting', 'joining', 'recording'], {
+      status: 'summarising', endedAt: new Date().toISOString(),
+      note: 'Buddy stopped unexpectedly; these notes cover what it recorded.' })
+    if (moved) return finish(id)
+    return
+  }
+  await store.transition(id, ['starting', 'joining', 'recording'], {
+    status: 'failed',
+    endedAt: new Date().toISOString(),
+    error: `Buddy stopped unexpectedly${detail}.`,
+  })
+}
+
+/**
+ * The transcript by speaker, with the notetaker's own replies put in where
+ * they were said. People's lines carry times from the start of the recording;
+ * replies carry the clock time they were said, placed with the recording's
+ * start (from the speaker timeline, else when the first audio arrived).
+ */
+export async function readTranscriptWithReplies(meetingId, rec) {
+  const turns = await readTranscriptTurns(meetingId)
+  const replies = (await readConversation(meetingId)).filter(c => c.reply && !c.error)
+  if (!replies.length) return turns
+  const first = ((await readText(meetingId, 'speaker-timeline.jsonl')) || '').split('\n')[0]
+  let origin = null
+  try { origin = Date.parse(JSON.parse(first).recordingStartedAt) } catch { /* no timeline */ }
+  if (!Number.isFinite(origin)) origin = Date.parse(rec?.recordingSince || '')
+  if (!Number.isFinite(origin)) return turns
+  const botName = rec?.botName || 'Buddy'
+  const out = [...turns]
+  for (const c of replies) {
+    const startMs = Math.max(0, Date.parse(c.at) - origin)
+    const reply = { text: c.reply, startMs, endMs: startMs, speaker: botName, attribution: 'notetaker' }
+    const at = out.findIndex(t => Number.isFinite(t.startMs) && t.startMs > startMs)
+    out.splice(at === -1 ? out.length : at, 0, reply)
+  }
+  return out
+}

@@ -1,0 +1,12 @@
+# Build context for deploy/*.Dockerfile is the repository root. Never send
+# keys, recordings or anyone's sign-in into an image.
+.git
+**/node_modules
+**/_smoke
+**/.env
+server/recordings
+server/settings.json
+server/.auth.json
+server/.msauth.json
+server/*.test.js
+**/*.log

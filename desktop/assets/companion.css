@@ -1,0 +1,90 @@
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:"Segoe UI",sans-serif;color:#243d32}button{font:inherit;cursor:pointer}button:focus-visible{outline:3px solid #73aa51;outline-offset:3px}main{height:100%;--edge:310px;pointer-events:none}.interactive{pointer-events:auto}.bubble{position:absolute;top:13px;left:20px;width:365px;background:#f8faef;border:1px solid #d9e4ce;border-radius:23px;padding:17px 20px 12px;box-shadow:0 8px 24px #0a241522;opacity:1;transform:translateY(0);transition:opacity .3s,transform .3s;z-index:2}.bubble:after{content:"";position:absolute;right:91px;bottom:-9px;width:17px;height:17px;transform:rotate(45deg);background:#f8faef;border-right:1px solid #d9e4ce;border-bottom:1px solid #d9e4ce}header{display:flex;align-items:center;gap:7px;font-size:9px;letter-spacing:1.5px;font-weight:700;color:#6e8269}.status-dot{width:6px;height:6px;border-radius:50%;background:#85b868;box-shadow:0 0 0 3px #eaf0dd}.close{border:0;background:none;font-size:22px;line-height:18px;margin-left:auto;color:#718269;padding:0 0 3px 8px}h1{font-size:21px;line-height:1.2;letter-spacing:-.65px;margin:12px 0 8px;font-weight:650}p{font-size:12px;line-height:1.55;margin:0 0 14px;color:#65755f;overflow-wrap:anywhere;max-height:75px;overflow:auto}.actions{display:flex;gap:8px}.actions button{border-radius:10px;padding:9px 13px;font-size:12px;font-weight:600;border:1px solid #dce5ce;background:#eef2e5;color:#415a3d}#primary{background:#294c3a;color:#f1f8df;border-color:#294c3a;flex:1;display:flex;justify-content:space-between;align-items:center}#primary:hover{background:#3b6248}#snooze:hover{background:#e0eacd}footer{margin-top:12px;display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#89957d}footer button{border:0;background:none;font-size:9px;color:#687b5e;padding:3px}.traveller{position:absolute;bottom:0;right:49px;width:204px;height:230px;transform:translateX(0)}.robot{display:block;width:100%;height:100%;background:none;padding:0;border:0;-webkit-tap-highlight-color:transparent}.robot svg{width:100%;height:100%;overflow:visible}.upper-body{animation:breathe 3.5s ease-in-out infinite;transform-origin:120px 210px}.head{transform-origin:120px 130px;animation:look 8s ease-in-out infinite}.eyes{transform-origin:120px 85px;animation:blink 5.5s infinite}.arm-left{transform-origin:77px 154px}.arm-right{transform-origin:158px 154px}.forearm-right{transform-origin:176px 180px}.leg-left{transform-origin:99px 209px}.leg-right{transform-origin:145px 209px}.entering .traveller{animation:arrive 1.8s ease-out both}.entering .bubble,.leaving .bubble{opacity:0;transform:translateY(10px);pointer-events:none}.entering .leg-left,.leaving .leg-left{animation:step .42s ease-in-out infinite alternate}.entering .leg-right,.leaving .leg-right{animation:step .42s ease-in-out infinite alternate-reverse}.entering .arm-left,.leaving .arm-left{animation:swing .42s ease-in-out infinite alternate-reverse}.entering .arm-right,.leaving .arm-right{animation:swing .42s ease-in-out infinite alternate}.entering .upper-body,.leaving .upper-body{animation:bob .21s ease-in-out infinite alternate}.waving .arm-right{animation:wave 3s cubic-bezier(.4,0,.2,1)}.waving .forearm-right{animation:wave-elbow 3s ease-in-out}.leaving .traveller{animation:depart 1.2s ease-in both}.left{--edge:-310px}.left .traveller{right:auto;left:49px}.left .bubble:after{right:auto;left:91px}@keyframes arrive{from{transform:translateX(var(--edge))}to{transform:translateX(0)}}@keyframes depart{to{transform:translateX(var(--edge))}}@keyframes step{from{transform:rotate(-16deg) translateY(-2px)}to{transform:rotate(16deg) translateY(0)}}@keyframes swing{from{transform:rotate(-19deg)}to{transform:rotate(19deg)}}@keyframes bob{to{transform:translateY(-3px) rotate(1deg)}}@keyframes breathe{50%{transform:translateY(-2px)}}@keyframes look{0%,35%,100%{transform:rotate(0)}45%,65%{transform:rotate(-4deg)}}@keyframes blink{0%,43%,47%,100%{transform:scaleY(1)}45%{transform:scaleY(.08)}}@keyframes wave{0%,100%{transform:rotate(0)}22%,76%{transform:rotate(-68deg)}40%,60%{transform:rotate(-72deg)}}@keyframes wave-elbow{0%,100%{transform:rotate(0)}24%,46%,68%{transform:rotate(-65deg)}35%,57%{transform:rotate(-35deg)}80%{transform:rotate(-48deg)}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}.entering .bubble{opacity:1;transform:none}}
+
+.actions select{border-radius:10px;padding:9px 10px;font:inherit;font-size:12px;font-weight:600;border:1px solid #dce5ce;background:#eef2e5;color:#415a3d;cursor:pointer}.actions select:hover{background:#e0eacd}.actions select:focus-visible{outline:3px solid #73aa51;outline-offset:3px}
+/* Props are carried in the left hand, leaving the right hand free to greet. */
+.carrying-arm, .prop-water, .prop-notebook { display: none; }
+[data-prop="water"] .carrying-arm, [data-prop="water"] .prop-water,
+[data-prop="notebook"] .carrying-arm, [data-prop="notebook"] .prop-notebook { display: inline; }
+[data-prop="water"] .empty-arm-left, [data-prop="notebook"] .empty-arm-left { display: none; }
+.carry-lift { transform-origin: 79px 155px; }
+.held-prop { transform-origin: 43px 171px; }
+.water-surface { transform-origin: 30px 147px; animation: water-settle 4s ease-in-out infinite; }
+.notebook-ribbon { transform-origin: 42px 166px; }
+/* Shoulder lift and wrist counter-rotation share a curve: the glass stays upright. */
+.waving .carry-lift { animation: offer-prop 3s cubic-bezier(.4,0,.2,1) both; }
+.waving .held-prop { animation: steady-prop 3s cubic-bezier(.4,0,.2,1) both; }
+[data-prop="water"].waving .head, [data-prop="notebook"].waving .head { animation: greeting-nod 3s ease-in-out; }
+.entering .water-surface, .leaving .water-surface { animation: water-walk .84s ease-in-out infinite; }
+.entering .notebook-ribbon, .leaving .notebook-ribbon { animation: ribbon-sway .84s ease-in-out infinite; }
+@keyframes offer-prop {
+  0%, 100% { transform: rotate(0); }
+  24% { transform: rotate(16deg); }
+  38%, 66% { transform: rotate(13deg); }
+  80% { transform: rotate(10deg); }
+}
+@keyframes steady-prop {
+  0%, 100% { transform: rotate(0); }
+  24% { transform: rotate(-16deg); }
+  38%, 66% { transform: rotate(-13deg); }
+  80% { transform: rotate(-10deg); }
+}
+@keyframes greeting-nod {
+  0%, 100% { transform: rotate(0) translateY(0); }
+  25% { transform: rotate(-3deg) translateY(1.5px); }
+  45%, 65% { transform: rotate(-2deg) translateY(0); }
+}
+@keyframes water-settle { 0%, 100% { transform: rotate(-1deg); } 50% { transform: rotate(1deg); } }
+@keyframes water-walk { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes ribbon-sway { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+/* Talking to Buddy */
+.listening .status-dot{background:#d9534f;box-shadow:0 0 0 3px #f6d9d8;animation:listen-pulse 1s ease-in-out infinite}
+.thinking .status-dot{animation:listen-pulse .6s ease-in-out infinite}
+.listening h1::after{content:"";display:inline-block;width:8px;height:8px;margin-left:8px;border-radius:50%;background:#d9534f;animation:listen-pulse 1s ease-in-out infinite;vertical-align:middle}
+#again{background:#eef2e5}
+#again:hover{background:#e0eacd}
+@keyframes listen-pulse{50%{opacity:.35;transform:scale(.8)}}
+/* The chat box in the bubble */
+.chat{display:flex;gap:6px;margin-top:10px}
+.chat input{flex:1;min-width:0;font:inherit;font-size:12px;padding:8px 12px;border:1px solid #dce5ce;border-radius:10px;background:#fff;color:#243d32}
+.chat input:focus{outline:2px solid #73aa51;outline-offset:1px}
+.chat button{border:0;border-radius:10px;width:34px;background:#294c3a;color:#f1f8df;font-size:15px;font-weight:700}
+.chat button:hover{background:#3b6248}
+/* In a conversation, what you asked is small and the answer is what you read */
+.chatting h1{font-size:14px;line-height:1.35;font-weight:600;color:#4d6248;letter-spacing:0;margin:10px 0 6px}
+.chatting p{font-size:13px;color:#243d32;max-height:118px;white-space:pre-line}
+/* Character-specific travel: WALL-E drives a turning arc; EVE flies into a hover. */
+.robot canvas { width:100%; height:100%; object-fit:contain; }
+.robot canvas[hidden] { display:none; }
+[data-character="thomas"].entering .traveller,
+[data-character="walle"].entering .traveller { animation:walle-arrive 1.8s ease-out both; }
+[data-character="eve"].entering .traveller { animation:eve-arrive 1.8s ease-out both; }
+[data-character="eve"].leaving .traveller { animation:eve-depart 1.2s ease-in both; }
+@keyframes walle-arrive {
+  0% { transform:translateX(var(--edge)) translateY(-22px) scaleX(.78); }
+  45% { transform:translateX(-38px) translateY(-15px) scaleX(.85); }
+  72% { transform:translateX(20px) translateY(0) scaleX(.95); }
+  100% { transform:translateX(0) scaleX(1); }
+}
+@keyframes eve-arrive {
+  0% { transform:translate(var(--edge), -155px) rotate(-15deg); }
+  55% { transform:translate(-22px, -30px) rotate(8deg); }
+  80% { transform:translate(7px, 8px) rotate(-3deg); }
+  100% { transform:translate(0, 0) rotate(0); }
+}
+@keyframes eve-depart { to { transform:translate(var(--edge), -170px) rotate(15deg); } }
+
+[data-character="spongebob"].entering .traveller { animation:sponge-arrive 1.8s ease-out both; }
+@keyframes sponge-arrive {
+  0% { transform:translateX(var(--edge)) translateY(-10px); }
+  30% { transform:translateX(100px) translateY(-28px) rotate(6deg); }
+  55% { transform:translateX(45px) translateY(0) rotate(-4deg); }
+  78% { transform:translateX(12px) translateY(-18px) rotate(3deg); }
+  100% { transform:translateX(0) translateY(0); }
+}
+
+/* The bubble sits on the robot's head and grows upward, however much it holds */
+.bubble{top:auto;bottom:222px}
+/* ...lower for the shorter characters, so the tail still meets the top of them */
+[data-character="walle"] .bubble{bottom:209px}
+[data-character="spongebob"] .bubble{bottom:192px}
+[data-character="alexa"] .bubble{bottom:163px}
