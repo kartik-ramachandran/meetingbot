@@ -18,7 +18,7 @@ function setBubble(title, text, mode) {
   reminder = { kind: 'assistant' }
   $('title').textContent = title
   $('message').textContent = text || ''
-  $('primary').textContent = 'Done ✓'
+  setPrimary('Done', 'done')
   $('snooze').hidden = true
   $('notes').hidden = true
   $('again').hidden = mode !== 'answer'

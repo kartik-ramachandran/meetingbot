@@ -597,7 +597,8 @@ h2 { font-size: 20px; font-weight: 600; letter-spacing: -.6px; }
 .field label { font-size: 12px; font-weight: 650; margin-bottom: 8px; }
 .field { margin-bottom: 22px; }
 .meeting-entry { border-radius: 13px; padding: 10px; background: #f7f9f7; border: 1px solid #e5ebe6; }
-input[type="url"], input[type="text"], select { border: 1px solid #dfe6e0; background: #fff; font-size: 13px; border-radius: 9px; padding: 11px 12px; }
+input[type="url"], input[type="text"], select { border: 1px solid #dfe6e0; background-color: #fff; font-size: 13px; border-radius: 9px; padding: 11px 12px; }
+select { padding-right: 36px; }
 .entry-link > .icon { width: 16px; }
 .entry-options { gap: 8px 16px; margin-top: 10px; }
 .entry-when select { font-size: 11px; padding: 7px 9px; }
@@ -665,14 +666,16 @@ input[type="checkbox"] {
 }
 input[type="checkbox"]::before {
   content: "";
-  width: 9px; height: 5px;
-  border-left: 2px solid #fff;
-  border-bottom: 2px solid #fff;
-  transform: translateY(-1px) rotate(-45deg) scale(0);
+  width: 13px; height: 13px;
+  background: #fff;
+  /* Phosphor check, bold. */
+  -webkit-mask: var(--ph-check) center / contain no-repeat;
+  mask: var(--ph-check) center / contain no-repeat;
+  transform: scale(0);
   transition: transform .18s;
 }
 input[type="checkbox"]:checked { background: #2d6047; border-color: #2d6047; }
-input[type="checkbox"]:checked::before { transform: translateY(-1px) rotate(-45deg) scale(1); }
+input[type="checkbox"]:checked::before { transform: scale(1); }
 input[type="checkbox"]:hover:not(:disabled) { box-shadow: 0 0 0 3px #386d4912; border-color: #416c4e; }
 input[type="checkbox"]:focus-visible { outline: 3px solid #668754; outline-offset: 3px; }
 input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
@@ -692,6 +695,7 @@ input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
   width: 15px; height: 15px;
   border: 0; border-radius: 50%;
   background: #fff;
+  -webkit-mask: none; mask: none;
   box-shadow: 0 1px 3px #102e2930;
   transform: translateX(0);
   transition: transform .2s cubic-bezier(.2,.8,.2,1);
@@ -832,8 +836,6 @@ input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
 .day-connect .row { display: flex; gap: 8px; margin: 8px 0; }
 .day-connect input { flex: 1; min-width: 0; font: inherit; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); }
 .day-connect summary, .heartbeat-item summary, .card > details > summary { cursor: pointer; font-size: 14px; color: var(--brand); }
-.day-connect summary::before, .heartbeat-item summary::before { content: "\25B8\00A0"; }
-.day-connect [open] > summary::before, .heartbeat-item [open] > summary::before { content: "\25BE\00A0"; }
 .day-calendars li { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .day-hours { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
 .day-hours input { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
@@ -885,3 +887,24 @@ input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
 .mail-reply { margin-top: 8px; }
 .mail-reply textarea { width: 100%; font: inherit; font-size: 14.5px; line-height: 1.5; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); resize: vertical; }
 .mail-reply textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 15%, transparent); }
+
+/* Phosphor icons where CSS draws them: things that open, ticks, and alerts. */
+:root {
+  --ph-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z'/%3E%3C/svg%3E");
+  --ph-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M184.49,136.49l-80,80a12,12,0,0,1-17-17L159,128,87.51,56.49a12,12,0,1,1,17-17l80,80A12,12,0,0,1,184.49,136.49Z'/%3E%3C/svg%3E");
+  --ph-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z'/%3E%3C/svg%3E");
+  --ph-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z'/%3E%3C/svg%3E");
+  --ph-bad: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm-8-80V80a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,172Z'/%3E%3C/svg%3E");
+}
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: ""; flex: none; width: 13px; height: 13px; background: currentColor; -webkit-mask: var(--ph-caret) center / contain no-repeat; mask: var(--ph-caret) center / contain no-repeat; transition: transform .15s; }
+[open] > summary::before { transform: rotate(90deg); }
+.alert { position: relative; padding-left: 46px; }
+.alert::before { content: ""; position: absolute; left: 16px; top: 14px; width: 20px; height: 20px; background: currentColor; -webkit-mask: var(--sign, var(--ph-info)) center / contain no-repeat; mask: var(--sign, var(--ph-info)) center / contain no-repeat; }
+.alert.bad { --sign: var(--ph-bad); }
+.alert.warn { --sign: var(--ph-warning); }
+.day-move .icon, .week-event .icon { vertical-align: -2px; }
+.day-move .icon { align-self: center; color: var(--muted); }
+h3 > .icon { vertical-align: -3px; color: var(--brand); }
+.hint > .icon { vertical-align: -2px; }

@@ -88,3 +88,7 @@
 [data-character="walle"] .bubble{bottom:209px}
 [data-character="spongebob"] .bubble{bottom:192px}
 [data-character="alexa"] .bubble{bottom:163px}
+/* Phosphor icons. */
+.icon { width: 1.1em; height: 1.1em; flex: none; vertical-align: -.15em; }
+.close .icon { width: 16px; height: 16px; display: block; }
+#chat-send .icon { width: 16px; height: 16px; }

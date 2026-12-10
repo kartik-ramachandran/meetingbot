@@ -10,12 +10,12 @@
 <body>
   <main id="companion" class="entering">
     <section class="bubble interactive" aria-live="polite" aria-label="Meeting reminder">
-      <header><span class="status-dot"></span> YOUR BUDDY <button id="dismiss" class="close" aria-label="Dismiss reminder">×</button></header>
+      <header><span class="status-dot"></span> YOUR BUDDY <button id="dismiss" class="close" aria-label="Dismiss reminder"><span data-icon="close"></span></button></header>
       <h1 id="title">A little help, right on time.</h1>
       <p id="message">I’ll keep an eye on your meetings.</p>
-      <div class="actions"><button id="primary">Open notes <span>↗</span></button><button id="notes" hidden>Notes</button><button id="again" hidden>Ask again</button><select id="snooze" aria-label="Remind me again in"><option value="" selected disabled>Snooze</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select></div>
-      <form id="chat" class="chat" autocomplete="off"><input id="chat-input" type="text" maxlength="500" placeholder="Ask Buddy anything…" aria-label="Message Buddy"><button id="chat-send" type="submit" aria-label="Send">↑</button></form>
-      <footer><span>Here when you need me.</span><button id="pause">Quiet for 1 hour</button></footer>
+      <div class="actions"><button id="primary"></button><button id="notes" hidden><span data-icon="notes"></span> Notes</button><button id="again" hidden><span data-icon="again"></span> Ask again</button><select id="snooze" aria-label="Remind me again in"><option value="" selected disabled>Snooze</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select></div>
+      <form id="chat" class="chat" autocomplete="off"><input id="chat-input" type="text" maxlength="500" placeholder="Ask Buddy anything…" aria-label="Message Buddy"><button id="chat-send" type="submit" aria-label="Send"><span data-icon="send"></span></button></form>
+      <footer><span>Here when you need me.</span><button id="pause"><span data-icon="quiet"></span> Quiet for 1 hour</button></footer>
     </section>
     <div class="traveller">
       <button class="robot interactive" id="robot" aria-label="Open meeting in Buddy">
@@ -118,6 +118,7 @@
       </button>
     </div>
   </main>
+  <script src="companion-icons.js"></script>
   <script src="companion-characters.js"></script>
   <script src="companion-renderer.js"></script>
   <script src="companion-talk.js"></script>

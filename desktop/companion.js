@@ -9,7 +9,7 @@ import { nextAlert, itemsOf, tell } from './alerts.js'
 import { KINDS, INTERVALS, wellbeingState, wellbeingCandidate, wellbeingShown, finishWellbeing, noteActivity } from './wellbeing.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp = () => {}, openPage = () => openApp(), notify = () => {}, changed }) {
+export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp = () => {}, openPage = () => openApp(), notify = () => {}, menuIcon = () => undefined, changed }) {
   const state = prefs.companion ||= { enabled: true, corner: 'right', notes: [] }
   if (['tom', 'jerry', 'thomas', 'ironman'].includes(state.avatarStyle)) { state.avatarStyle = 'robot'; savePrefs() }
   let overlay, ready = false, current = null, busy = false, acting = false, expiry, lastShown = 0, closed = false
@@ -459,14 +459,14 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
   // Tray menu: how it tells them about email and the calendar.
   function alertsMenu() {
     const item = (key, label) => ({ label, type: 'checkbox', checked: alerts[key] !== false, click: i => { alerts[key] = i.checked; save(); tick() } })
-    return { label: 'Email and calendar alerts', submenu: [item('on', 'Notify me'), item('sound', 'With a sound'), { type: 'separator' }, item('soon', 'Before meetings in my calendar too')] }
+    return { label: 'Email and calendar alerts', icon: menuIcon('alerts'), submenu: [item('on', 'Notify me'), item('sound', 'With a sound'), { type: 'separator' }, item('soon', 'Before meetings in my calendar too')] }
   }
 
   // Tray menu: which wellbeing reminders, how often, and whether it speaks.
   function wellbeingMenu() {
     const w = wellbeingState(state)
     const on = w.enabled !== false
-    return { label: 'Wellbeing reminders', submenu: [
+    return { label: 'Wellbeing reminders', icon: menuIcon('heart'), submenu: [
       { label: 'Remind me to look after myself', type: 'checkbox', checked: on, click: item => { w.enabled = item.checked; save(); tick() } },
       { label: 'Say them out loud', type: 'checkbox', checked: w.speak !== false, enabled: on, click: item => { w.speak = item.checked; save() } },
       { type: 'separator' },
@@ -566,25 +566,25 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
     recording: () => Boolean(recording),
     stopRecording: () => void stopRecording(),
     characterMenu: () => ({
-      label: 'Choose character',
+      label: 'Choose character', icon: menuIcon('character'),
       submenu: [['robot', 'Robot'], ['eve', 'EVE'], ['walle', 'WALL-E'], ['spongebob', 'SpongeBob'], ['alexa', 'Alexa-inspired']].map(([value, label]) => ({
         label, type: 'radio', checked: (state.avatarStyle || 'robot') === value,
         click: () => { state.avatarStyle = value; hide(); save(); show(greeting, true) },
       })),
     }),
-    menu: () => ({ label: 'Robot companion', submenu: [
-      { label: 'Talk to Buddy', accelerator: HOTKEY, click: () => listen() },
+    menu: () => ({ label: 'Robot companion', icon: menuIcon('companion'), submenu: [
+      { label: 'Talk to Buddy', icon: menuIcon('talk'), accelerator: HOTKEY, click: () => listen() },
       { label: 'Listen for “Hey Buddy”', type: 'checkbox', checked: state.handsFree === true, click: item => { state.handsFree = item.checked; save(); tellHandsFree() } },
-      ...(recording ? [{ label: 'Stop screen recording', click: () => void stopRecording() }] : []),
+      ...(recording ? [{ label: 'Stop screen recording', icon: menuIcon('stop'), click: () => void stopRecording() }] : []),
       { type: 'separator' },
       { label: 'Enable reminders', type: 'checkbox', checked: state.enabled !== false, click: item => { state.enabled = item.checked; if (!item.checked) hide(); save(); tick() } },
-      { label: 'Meet your robot', enabled: !paused(), click: () => { hide(); show(greeting) } },
-      { label: state.pauseUntil > Date.now() ? 'Resume reminders' : 'Pause for one hour', click: () => { state.pauseUntil = state.pauseUntil > Date.now() ? 0 : Date.now() + 3_600_000; hide(); save(); tick() } },
-      { label: 'Hide for now', click: () => act('snooze') },
+      { label: 'Meet your robot', icon: menuIcon('meet'), enabled: !paused(), click: () => { hide(); show(greeting) } },
+      { label: state.pauseUntil > Date.now() ? 'Resume reminders' : 'Pause for one hour', icon: menuIcon('pause'), click: () => { state.pauseUntil = state.pauseUntil > Date.now() ? 0 : Date.now() + 3_600_000; hide(); save(); tick() } },
+      { label: 'Hide for now', icon: menuIcon('hide'), click: () => act('snooze') },
       alertsMenu(),
       wellbeingMenu(),
-      { label: 'Position', submenu: ['left', 'right'].map(corner => ({ label: `Bottom ${corner}`, type: 'radio', checked: state.corner === corner, click: () => { state.corner = corner; hide(); save() } })) },
-      { label: 'Screen', submenu: [
+      { label: 'Position', icon: menuIcon('position'), submenu: ['left', 'right'].map(corner => ({ label: `Bottom ${corner}`, type: 'radio', checked: state.corner === corner, click: () => { state.corner = corner; hide(); save() } })) },
+      { label: 'Screen', icon: menuIcon('screen'), submenu: [
         { label: 'The one I’m working on', type: 'radio', checked: !screen.getAllDisplays().some(d => d.id === state.display), click: () => { delete state.display; position(); save() } },
         { type: 'separator' },
         ...screen.getAllDisplays().map((d, i) => ({

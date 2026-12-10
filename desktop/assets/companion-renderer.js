@@ -1,4 +1,13 @@
 const root = document.querySelector('main')
+/** A Phosphor icon (companion-icons.js, from the server's scripts/build-icons.mjs). */
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  for (const [k, v] of Object.entries({ viewBox: '0 0 256 256', fill: 'currentColor', 'aria-hidden': 'true', class: 'icon' })) svg.setAttribute(k, v)
+  svg.innerHTML = BUBBLE_ICONS[name] || ''
+  return svg
+}
+for (const el of document.querySelectorAll('[data-icon]')) el.replaceWith(icon(el.dataset.icon))
+const setPrimary = (text, sign) => document.getElementById('primary').replaceChildren(text, icon(sign))
 const bridge = window.companion
 let reminder, leaving = false, arrival, wave, exit
 function action(kind) {
@@ -70,7 +79,7 @@ function show(value) {
   root.dataset.prop = prop
   document.querySelector('.robot svg').setAttribute('aria-label', prop === 'water'
     ? 'Buddy holding a glass of water' : prop === 'notebook' ? 'Buddy holding a notebook' : 'Buddy, your robot companion')
-  document.getElementById('primary').textContent = value.kind === 'meeting' ? 'Join meeting ↗' : value.kind === 'heartbeat' ? 'Open Heartbeat ↗' : value.demo ? 'Got it ✓' : care ? 'Done ✓' : 'Open notes ↗'
+  setPrimary(...(value.kind === 'meeting' ? ['Join meeting', 'open'] : value.kind === 'heartbeat' ? ['Open Heartbeat', 'open'] : value.demo ? ['Got it', 'done'] : care ? ['Done', 'done'] : ['Open notes', 'open']))
   document.getElementById('snooze').hidden = !!value.demo
   document.getElementById('snooze').value = ''
   document.querySelector('.bubble').setAttribute('aria-label', care ? 'Wellbeing reminder' : 'Meeting reminder')

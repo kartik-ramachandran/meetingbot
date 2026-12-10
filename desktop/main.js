@@ -87,6 +87,8 @@ let bots = 0
 let awake = null
 let companion = null
 
+// Phosphor icons for the tray's menu (MIT): 16 px, and @2x beside each.
+const menuIcon = name => nativeImage.createFromPath(path.join(here, 'assets', 'menu', `${name}.png`))
 const icon = () => nativeImage.createFromPath(path.join(here, 'assets', 'icon.png'))
 
 /** Ask for the setup file. True if one was put in place. */
@@ -159,25 +161,25 @@ function updateTray() {
   if (!tray) return
   tray.setToolTip(bots ? `Buddy: ${bots} in ${bots === 1 ? 'a meeting' : 'meetings'}` : 'Buddy')
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open Buddy', click: showWindow },
+    { label: 'Open Buddy', icon: menuIcon('open'), click: showWindow },
     ...(companion ? [
-      { label: 'Talk to Buddy', accelerator: 'CommandOrControl+Alt+B', click: () => companion.talk() },
-      ...(companion.recording() ? [{ label: 'Stop screen recording', click: () => companion.stopRecording() }] : []),
-      { label: 'Show the robot', click: () => companion.summon() },
+      { label: 'Talk to Buddy', icon: menuIcon('talk'), accelerator: 'CommandOrControl+Alt+B', click: () => companion.talk() },
+      ...(companion.recording() ? [{ label: 'Stop screen recording', icon: menuIcon('stop'), click: () => companion.stopRecording() }] : []),
+      { label: 'Show the robot', icon: menuIcon('robot'), click: () => companion.summon() },
       companion.characterMenu(),
       companion.menu(),
     ] : []),
     { type: 'separator' },
-    { label: 'Load setup file…', click: async () => {
+    { label: 'Load setup file…', icon: menuIcon('setup'), click: async () => {
       if (await chooseSetupFile(win)) { app.relaunch(); quit(true) }
     } },
-    { label: 'Open recordings folder', click: () => shell.openPath(process.env.OUT_DIR) },
+    { label: 'Open recordings folder', icon: menuIcon('folder'), click: () => shell.openPath(process.env.OUT_DIR) },
     { label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin, click: item => {
       app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--hidden'] })
       prefs.startWithWindows = item.checked; savePrefs()
     } },
     { type: 'separator' },
-    { label: 'Quit Buddy', click: () => quit() },
+    { label: 'Quit Buddy', icon: menuIcon('quit'), click: () => quit() },
   ]))
 }
 
@@ -241,7 +243,7 @@ Details are in ${path.join(data, 'buddy.log')}.\n\nIf another copy is running, q
     clicked = click
     tray.displayBalloon({ icon: icon(), title, content: text.slice(0, 250), noSound: silent === true, respectQuietTime: true })
   }
-  companion = createCompanion({ home: URL_HOME, prefs, savePrefs, changed: updateTray, openApp: showWindow, notify,
+  companion = createCompanion({ home: URL_HOME, menuIcon, prefs, savePrefs, changed: updateTray, openApp: showWindow, notify,
     openMeeting: id => { showWindow(); win.loadURL(`${URL_HOME}#/meetings/${encodeURIComponent(id)}`) },
     openPage: hash => { showWindow(); win.loadURL(`${URL_HOME}${hash}`) },
   })

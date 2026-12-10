@@ -548,7 +548,7 @@ function statusCard(m) {
   const s = statusOf(m)
   const card = h('section', { class: 'card', 'aria-live': 'polite' })
 
-  card.append(h('div', { class: 'status-line' }, h('h2', {}, s.label)))
+  card.append(h('div', { class: 'status-line' }, h('h2', {}, icon(m.status in STATUS ? m.status : 'info'), s.label)))
 
   if (s.step >= 0) {
     card.append(h('ol', { class: 'steps', 'aria-label': 'Progress' },
@@ -633,7 +633,7 @@ const KIND_LABEL = { action: 'Action', decision: 'Decision', note: 'Note' }
 function requestedList(m) {
   if (!m.requested?.length) return null
   return h('section', { class: 'requested', 'aria-labelledby': 'requested-h' },
-    h('h2', { id: 'requested-h' }, 'Asked to note during the meeting'),
+    h('h2', { id: 'requested-h' }, icon('note'), 'Asked to note during the meeting'),
     h('ul', { class: 'req-list' }, m.requested.map(r => h('li', {},
       h('span', { class: `kind ${r.kind}` }, icon({ action: 'action', decision: 'decision' }[r.kind] || 'note'), KIND_LABEL[r.kind] || 'Note'),
       h('span', { class: 'req-main' },
@@ -681,7 +681,7 @@ function noteReminder(m) {
   next.setMinutes(next.getMinutes() - next.getTimezoneOffset())
   time.value = next.toISOString().slice(0, 16)
   const message = h('input', { type: 'text', maxlength: '240', placeholder: 'What would you like to remember?', 'aria-label': 'Reminder message' })
-  const save = h('button', { type: 'submit', class: 'secondary small' }, 'Remind me')
+  const save = h('button', { type: 'submit', class: 'secondary small' }, icon('remind'), 'Remind me')
   const feedback = h('p', { class: 'hint', role: 'status' }, 'Your desktop robot will bring these notes back at the time you choose.')
   const form = h('form', { class: 'desktop-note-reminder' }, h('h3', {}, 'A little nudge for later'),
     message, h('div', { class: 'row' }, time, save), feedback)
@@ -1317,8 +1317,8 @@ async function renderSettings(token) {
 // My day: the calendar, what clashes and what could move (server/pa.js)
 
 const SUGGESTION = {
-  clash: ['Clash', 'bad'], reply: ['Needs an answer', 'wait'], full: ['Full day', 'wait'], marathon: ['No break', 'wait'],
-  lunch: ['No lunch', ''], hours: ['Out of hours', ''], focus: ['Focus time', 'ok'],
+  clash: ['Clash', 'bad', 'clash'], reply: ['Needs an answer', 'wait', 'help'], full: ['Full day', 'wait', 'full'], marathon: ['No break', 'wait', 'rest'],
+  lunch: ['No lunch', '', 'rest'], hours: ['Out of hours', '', 'hours'], focus: ['Focus time', 'ok', 'focus'],
 }
 
 /** Side by side when they overlap: which lane each is in, of how many. */
@@ -1361,7 +1361,7 @@ function weekCalendar(day) {
     const tall = y(e.to) - y(e.from)
     const el = h('li', { class: `week-event${e.idea ? ' idea' : ''}${e.clash ? ' clash' : ''}${e.reply === 'tentative' || e.reply === 'waiting' ? ' maybe' : ''}${e.busy === false || e.reply === 'declined' ? ' free' : ''}${!e.idea && Date.parse(e.end) < now ? ' over' : ''}`,
       title: `${e.idea === 'move' ? 'Could move here: ' : e.idea ? 'Could keep free: ' : ''}${e.title}\n${clock(e.start)} – ${clock(e.end)}${e.names.length ? `\nwith ${e.names.join(', ')}` : ''}${e.where ? `\n${e.where}` : ''}` },
-      h('strong', {}, e.idea === 'move' ? `→ ${e.title}` : e.title), tall >= 34 && h('span', {}, `${clock(e.start)} – ${clock(e.end)}`),
+      h('strong', {}, e.idea === 'move' ? [icon('arrow'), ` ${e.title}`] : e.title), tall >= 34 && h('span', {}, `${clock(e.start)} – ${clock(e.end)}`),
       e.clash && h('span', { class: 'skip' }, 'Clash'))
     el.style.top = `${y(e.from)}px`
     el.style.height = `${Math.max(16, tall - 2)}px`
@@ -1383,7 +1383,7 @@ function weekCalendar(day) {
   grid.style.setProperty('--days', cols.length)
   grid.style.setProperty('--tall', `${(last - first) * HOUR}px`)
   grid.style.setProperty('--hour', `${HOUR}px`)
-  return h('section', { class: 'card' }, h('h2', {}, icon('scheduled'), 'Your week',
+  return h('section', { class: 'card' }, h('h2', {}, icon('week'), 'Your week',
     h('span', { class: 'day-load' }, `${day.days.reduce((n, d) => n + d.meetings, 0)} meetings`)),
     h('div', { class: 'week-scroll', tabindex: '0', role: 'region', 'aria-label': 'Week calendar' }, grid),
     h('p', { class: 'week-key hint' }, h('span', { class: 'k' }, 'Meeting'), h('span', { class: 'k clash' }, 'Clash'), h('span', { class: 'k maybe' }, 'Not confirmed'), day.suggestions.some(s => s.move || s.hold) && h('span', { class: 'k idea' }, 'Where I’d move it')))
@@ -1392,20 +1392,20 @@ function weekCalendar(day) {
 // Replies being looked over, as changed here: kept while the page is drawn again.
 const replies = new Map()
 const replyOpen = new Set()
-const MAIL = { reply: ['Needs a reply', 'wait'], waiting: ['Gone quiet', ''], todo: ['To do', ''] }
+const MAIL = { reply: ['Needs a reply', 'wait', 'email'], waiting: ['Gone quiet', '', 'quiet'], todo: ['To do', '', 'action'] }
 
 /** Email: what needs an answer, with one ready to look over. Buddy never sends it. */
 function mailCard(mail, { act, again }) {
   if (!mail?.can) return null
   const post = (path, body) => act(path, { method: 'POST', body: JSON.stringify(body || {}) })
   if (!mail.on) {
-    return h('section', { class: 'card' }, h('h2', {}, icon('chats'), 'Email'),
+    return h('section', { class: 'card' }, h('h2', {}, icon('email'), 'Email'),
       h('p', {}, 'Buddy can look through your Gmail every few hours, tell you what needs an answer, remind you about threads that have gone quiet, and write replies for you to look over.'),
       h('p', { class: 'hint' }, 'It reads with your own Claude account, so the emails it opens go to Claude. It can only read and save drafts: it never sends, deletes or changes anything. Gmail has to be connected at claude.ai → Settings → Connectors.'),
-      h('button', { class: 'primary small', type: 'button', onclick: () => post('/api/app/mail', { on: true }) }, 'Read my Gmail'))
+      h('button', { class: 'primary small', type: 'button', onclick: () => post('/api/app/mail', { on: true }) }, icon('google'), 'Read my Gmail'))
   }
   const item = i => {
-    const [label, tone] = MAIL[i.kind]
+    const [label, tone, sign] = MAIL[i.kind]
     const text = h('textarea', { rows: Math.min(14, Math.max(4, i.draft.split('\n').length + 1)), 'aria-label': `Reply to ${i.from}` })
     text.value = replies.get(i.id) ?? i.draft
     text.addEventListener('input', () => replies.set(i.id, text.value))
@@ -1417,11 +1417,11 @@ function mailCard(mail, { act, again }) {
         replies.delete(i.id); toast('In your Gmail drafts. Open Gmail to send it.')
         if (/^https:\/\/mail\.google\.com\//.test(url)) window.open(url, '_blank', 'noopener')
         again()
-      } catch (e) { toast(e.message); keep.disabled = false; keep.textContent = 'Save to Gmail drafts' }
+      } catch (e) { toast(e.message); keep.disabled = false; keep.replaceChildren(icon('done'), 'Save to Gmail drafts') }
     })
-    const copy = h('button', { class: 'secondary small', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(text.value); toast('Copied') } catch { toast('Couldn’t copy — select the text instead') } } }, 'Copy')
+    const copy = h('button', { class: 'secondary small', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(text.value); toast('Copied') } catch { toast('Couldn’t copy — select the text instead') } } }, icon('copy'), 'Copy')
     return h('li', { class: `heartbeat-item ${i.urgent ? 'P0' : i.kind === 'reply' ? 'P1' : 'P2'}` },
-      h('div', { class: 'heartbeat-item-head' }, h('span', { class: `pill ${i.urgent ? 'bad' : tone}` }, i.urgent ? `${label} today` : label), h('strong', {}, i.subject)),
+      h('div', { class: 'heartbeat-item-head' }, h('span', { class: `pill ${i.urgent ? 'bad' : tone}` }, icon(sign), i.urgent ? `${label} today` : label), h('strong', {}, i.subject)),
       h('p', {}, i.why),
       h('p', { class: 'hint' }, [i.from, i.when && when(i.when)].filter(Boolean).join(' · ')),
       i.draft && h('details', { class: 'mail-reply', open: replyOpen.has(i.id), ontoggle: e => replyOpen[e.currentTarget.open ? 'add' : 'delete'](i.id) }, h('summary', {}, i.kind === 'waiting' ? 'A nudge, ready to look over' : 'A reply, ready to look over'),
@@ -1429,16 +1429,16 @@ function mailCard(mail, { act, again }) {
         h('div', { class: 'heartbeat-item-actions' }, keep, copy),
         h('p', { class: 'hint' }, 'It’s saved as a draft. Nothing goes until you send it from Gmail.')),
       h('div', { class: 'heartbeat-item-actions' },
-        i.url && h('a', { class: 'btn secondary small', href: i.url, target: '_blank', rel: 'noopener' }, 'Open in Gmail'),
-        h('button', { class: 'secondary small', type: 'button', onclick: () => post(`/api/app/mail/${i.id}/close`) }, 'Done'),
-        h('button', { class: 'secondary small', type: 'button', onclick: () => post(`/api/app/mail/${i.id}/close`) }, 'Not needed')))
+        i.url && h('a', { class: 'btn secondary small', href: i.url, target: '_blank', rel: 'noopener' }, icon('openOut'), 'Open in Gmail'),
+        h('button', { class: 'secondary small', type: 'button', onclick: () => post(`/api/app/mail/${i.id}/close`) }, icon('check'), 'Done'),
+        h('button', { class: 'secondary small', type: 'button', onclick: () => post(`/api/app/mail/${i.id}/close`) }, icon('remove'), 'Not needed')))
   }
-  return h('section', { class: 'card' }, h('h2', {}, icon('chats'), 'Email', mail.items.length > 0 && h('span', { class: 'day-load' }, `${mail.items.length} need${mail.items.length === 1 ? 's' : ''} you`)),
+  return h('section', { class: 'card' }, h('h2', {}, icon('email'), 'Email', mail.items.length > 0 && h('span', { class: 'day-load' }, `${mail.items.length} need${mail.items.length === 1 ? 's' : ''} you`)),
     mail.error && h('p', { class: 'alert bad', role: 'alert' }, mail.error),
     mail.items.length ? h('ul', { class: 'heartbeat-list' }, mail.items.map(item)) : h('p', { class: 'muted' }, mail.looking ? 'Reading your email. This takes a minute or two…' : mail.at ? 'Nothing needs you.' : mail.error ? '' : 'Not read yet.'),
     h('div', { class: 'heartbeat-actions' },
-      h('button', { class: 'secondary small', type: 'button', disabled: mail.looking, onclick: () => post('/api/app/mail/look') }, mail.looking ? 'Reading…' : 'Look again'),
-      h('button', { class: 'secondary small', type: 'button', onclick: () => { if (confirm('Stop reading your Gmail?')) post('/api/app/mail', { on: false }) } }, 'Turn off'),
+      h('button', { class: 'secondary small', type: 'button', disabled: mail.looking, onclick: () => post('/api/app/mail/look') }, icon('refresh'), mail.looking ? 'Reading…' : 'Look again'),
+      h('button', { class: 'secondary small', type: 'button', onclick: () => { if (confirm('Stop reading your Gmail?')) post('/api/app/mail', { on: false }) } }, icon('power'), 'Turn off'),
       h('span', { class: 'hint' }, mail.at ? `Read ${when(mail.at).replace('Today, ', 'at ')}${mail.skipped ? `. Looked past ${mail.skipped} that don’t need you` : ''}.` : '')))
 }
 
@@ -1474,20 +1474,20 @@ function drawDay(day, token) {
 
   // One suggestion: what is wrong, where it could go, and a message to send.
   const suggestion = s => {
-    const [label, tone] = SUGGESTION[s.kind] || ['Suggestion', '']
+    const [label, tone, sign] = SUGGESTION[s.kind] || ['Suggestion', '', 'tip']
     const close = status => act(`/api/app/day/suggestions/${s.id}`, { method: 'POST', body: JSON.stringify({ status }) })
     const copy = s.move?.message && h('button', { class: 'primary small', type: 'button', onclick: async () => {
       try { await navigator.clipboard.writeText(s.move.message); toast('Message copied. Paste it to them.') } catch { toast('Couldn’t copy — select the text instead') }
     } }, icon('copy'), 'Copy message')
     return h('li', { class: `heartbeat-item P${s.priority - 1}` },
-      h('div', { class: 'heartbeat-item-head' }, h('span', { class: `pill ${tone}` }, label), h('strong', {}, s.title)),
+      h('div', { class: 'heartbeat-item-head' }, h('span', { class: `pill ${tone}` }, icon(sign), label), h('strong', {}, s.title)),
       h('p', {}, s.why),
-      s.move && h('p', { class: 'day-move' }, h('span', {}, `${when(s.move.from.start)}`), h('span', { 'aria-hidden': 'true' }, '→'), h('strong', {}, `${when(s.move.to.start).replace(/, [^,]*$/, '')}, ${span(s.move.to.start, s.move.to.end)}`)),
+      s.move && h('p', { class: 'day-move' }, h('span', {}, `${when(s.move.from.start)}`), icon('arrow'), h('strong', {}, `${when(s.move.to.start).replace(/, [^,]*$/, '')}, ${span(s.move.to.start, s.move.to.end)}`)),
       s.move?.message && h('details', {}, h('summary', {}, 'The message'), h('p', { class: 'day-message' }, s.move.message)),
       h('div', { class: 'heartbeat-item-actions' }, copy,
-        s.event?.url && h('a', { class: 'btn secondary small', href: s.event.url, target: '_blank', rel: 'noopener' }, 'Open in calendar'),
-        h('button', { class: 'secondary small', type: 'button', onclick: () => close('done') }, 'Done'),
-        h('button', { class: 'secondary small', type: 'button', onclick: () => close('dismissed') }, 'Not needed')))
+        s.event?.url && h('a', { class: 'btn secondary small', href: s.event.url, target: '_blank', rel: 'noopener' }, icon('openOut'), 'Open in calendar'),
+        h('button', { class: 'secondary small', type: 'button', onclick: () => close('done') }, icon('check'), 'Done'),
+        h('button', { class: 'secondary small', type: 'button', onclick: () => close('dismissed') }, icon('remove'), 'Not needed')))
   }
 
   const send = async (e, button) => {
@@ -1506,22 +1506,22 @@ function drawDay(day, token) {
     return h('li', { class: `day-event${e.clash ? ' clash' : ''}${over ? ' over' : ''}${e.busy === false || e.reply === 'declined' ? ' free' : ''}` },
       h('span', { class: 'day-time' }, e.allDay ? 'All day' : span(e.start, e.end)),
       h('span', { class: 'day-what' }, h('strong', {}, e.title),
-        e.clash && h('span', { class: 'pill bad' }, 'Clash'), e.reply === 'waiting' && h('span', { class: 'pill wait' }, 'Not answered'),
+        e.clash && h('span', { class: 'pill bad' }, icon('clash'), 'Clash'), e.reply === 'waiting' && h('span', { class: 'pill wait' }, icon('help'), 'Not answered'),
         h('span', { class: 'hint' }, [e.names.length ? `with ${e.names.slice(0, 3).join(', ')}${e.people > 3 ? ` and ${e.people - 3} more` : ''}` : null, e.where && !/^https?:/.test(e.where) ? e.where : null].filter(Boolean).join(' · '))),
       button)
   }
 
   const address = h('input', { id: 'day-link', type: 'url', placeholder: 'https://…/basic.ics', autocomplete: 'off', spellcheck: 'false' })
   const connect = async (body, button) => {
-    const label = button.textContent
-    button.disabled = true; button.textContent = 'Reading it…'
+    const label = [...button.childNodes]
+    button.disabled = true; button.replaceChildren(icon('refresh'), 'Reading it…')
     try { await api('/api/app/day/calendars', { method: 'POST', body: JSON.stringify(body) }); toast('Connected.'); again() }
-    catch (e) { problem.textContent = e.message; problem.hidden = false; button.disabled = false; button.textContent = label }
+    catch (e) { problem.textContent = e.message; problem.hidden = false; button.disabled = false; button.replaceChildren(...label) }
   }
   const problem = h('p', { class: 'alert bad', hidden: true, role: 'alert' })
-  const addLink = h('button', { class: 'primary small', type: 'button' }, 'Connect')
+  const addLink = h('button', { class: 'primary small', type: 'button' }, icon('connect'), 'Connect')
   addLink.addEventListener('click', () => (address.value.trim() ? connect({ kind: 'link', address: address.value }, addLink) : address.focus()))
-  const useClaude = h('button', { class: 'secondary small', type: 'button' }, 'Use my Claude account')
+  const useClaude = h('button', { class: 'secondary small', type: 'button' }, icon('sparkle'), 'Use my Claude account')
   useClaude.addEventListener('click', () => connect({ kind: 'claude' }, useClaude))
   // Signing in, in Buddy's own browser window.
   const signing = day.signingIn || []
@@ -1534,7 +1534,7 @@ function drawDay(day, token) {
     signing.filter(x => x.state === 'failed').map(x => h('p', { class: 'alert bad', role: 'alert' }, x.error.includes(labelOf(x.site)) ? x.error : `${labelOf(x.site)}: ${x.error}`)),
     h('div', { class: 'heartbeat-actions' }, sites.filter(([site]) => !day.calendars.some(c => c.site === site)).map(([site, label], i) => {
       const state = signing.find(x => x.site === site)?.state
-      return h('button', { class: `${state === 'open' || (!isOpen && !i) ? 'primary' : 'secondary'} small`, type: 'button', disabled: state === 'reading', onclick: () => open(site) },
+      return h('button', { class: `${state === 'open' || (!isOpen && !i) ? 'primary' : 'secondary'} small`, type: 'button', disabled: state === 'reading', onclick: () => open(site) }, icon(site === 'google' ? 'google' : 'outlook'),
         state === 'reading' ? `Reading ${label}…` : state === 'open' ? `${label}: open` : label)
     })),
     isOpen ? h('p', { class: 'alert info', role: 'status' }, `Your browser (${day.browser}) is open. Sign in there, wait until you can see your calendar, then close that window. To add another, press its button: it opens in the same window.`)
@@ -1557,7 +1557,7 @@ function drawDay(day, token) {
   const sections = [h('h1', {}, 'My day'), day.brief?.ready && h('p', { class: 'day-brief' }, icon('robot'), h('span', {}, day.brief.text)), mailCard(day.mail, { act, again })].filter(Boolean)
   if (!day.calendars.length) {
     sections.push(h('section', { class: 'card' },
-      h('h2', {}, icon('scheduled'), 'Connect your calendar'),
+      h('h2', {}, icon('addCalendar'), 'Connect your calendar'),
       h('p', {}, 'Buddy looks at the week ahead and tells you what clashes, where you have no break, and what could move and to when. It writes the message for you to send.'),
       h('p', { class: 'hint' }, 'It only reads. It never moves, accepts, declines or sends anything.'), adding))
   } else {
@@ -1565,15 +1565,15 @@ function drawDay(day, token) {
     const until = h('input', { type: 'time', value: day.hours.end, 'aria-label': 'End of your working day' })
     const keep = () => act('/api/app/day/hours', { method: 'POST', body: JSON.stringify({ start: from.value, end: until.value }) })
     from.addEventListener('change', keep); until.addEventListener('change', keep)
-    sections.push(h('section', { class: 'card' }, h('h2', {}, icon('scheduled'), 'Calendars'),
+    sections.push(h('section', { class: 'card' }, h('h2', {}, icon('calendar'), 'Calendars'),
       h('ul', { class: 'day-calendars' }, day.calendars.map(c => h('li', {},
         h('span', {}, h('strong', {}, c.name), h('span', { class: 'hint' }, c.reading ? ' Reading…' : c.readAt ? ` Read ${when(c.readAt).replace('Today, ', 'at ')}.` : ''), c.error && h('span', { class: 'bad' }, ` ${c.error}`)),
-        c.code === 'signed-out' && h('button', { class: 'primary small', type: 'button', onclick: () => open(c.site) }, 'Sign in again'),
-        h('button', { class: 'secondary small', type: 'button', onclick: () => { if (confirm(`Stop reading “${c.name}”?`)) act(`/api/app/day/calendars/${c.id}`, { method: 'DELETE' }) } }, 'Remove')))),
+        c.code === 'signed-out' && h('button', { class: 'primary small', type: 'button', onclick: () => open(c.site) }, icon('signIn'), 'Sign in again'),
+        h('button', { class: 'secondary small', type: 'button', onclick: () => { if (confirm(`Stop reading “${c.name}”?`)) act(`/api/app/day/calendars/${c.id}`, { method: 'DELETE' }) } }, icon('trash'), 'Remove')))),
       h('div', { class: 'heartbeat-actions' },
-        h('button', { class: 'secondary small', type: 'button', disabled: day.reading, onclick: async () => { try { await api('/api/app/day/refresh', { method: 'POST', body: '{}' }) } catch (e) { toast(e.message) } again() } }, day.reading ? 'Reading…' : 'Read again'),
+        h('button', { class: 'secondary small', type: 'button', disabled: day.reading, onclick: async () => { try { await api('/api/app/day/refresh', { method: 'POST', body: '{}' }) } catch (e) { toast(e.message) } again() } }, icon('refresh'), day.reading ? 'Reading…' : 'Read again'),
         h('span', { class: 'day-hours' }, 'I work from ', from, ' to ', until)),
-      h('details', { class: 'day-more', open: signing.length > 0 || moreOpen }, h('summary', {}, icon('scheduled'), 'Connect another calendar'), adding)))
+      h('details', { class: 'day-more', open: signing.length > 0 || moreOpen }, h('summary', {}, icon('addCalendar'), 'Connect another calendar'), adding)))
     if (day.days.some(d => d.events.length)) sections.push(weekCalendar(day))
     sections.push(h('section', { class: 'card' }, h('h2', {}, icon('tip'), 'What I’d change'),
       day.suggestions.length ? h('ul', { class: 'heartbeat-list' }, day.suggestions.map(suggestion))
@@ -1583,7 +1583,7 @@ function drawDay(day, token) {
     const soon = day.days.filter(d => d.events.length || d === day.days[0]).slice(0, 2)
     for (const d of soon) {
       sections.push(h('section', { class: 'card' },
-        h('h2', {}, d.name[0].toUpperCase() + d.name.slice(1), h('span', { class: 'day-load' }, d.meetings ? `${d.meetings} meeting${d.meetings === 1 ? '' : 's'} · ${hoursOf(d.minutes)}` : 'Free')),
+        h('h2', {}, icon('calendar'), d.name[0].toUpperCase() + d.name.slice(1), h('span', { class: 'day-load' }, d.meetings ? `${d.meetings} meeting${d.meetings === 1 ? '' : 's'} · ${hoursOf(d.minutes)}` : 'Free')),
         d.events.length ? h('ul', { class: 'day-list' }, d.events.map(event)) : h('p', { class: 'muted' }, 'Nothing on.')))
     }
   }
@@ -1629,9 +1629,9 @@ async function renderHeartbeat(token) {
     h('p', { class: 'hint' }, 'It only reads, never sends, replies, accepts or deletes anything. What it reads goes to the AI service in your setup file, like your meeting notes. Each night it looks back at what you finished or dismissed, to learn what matters to you.'),
     h('div', { class: 'heartbeat-actions' },
       hb.enabled
-        ? h('button', { class: 'secondary small', onclick: () => setEnabled(false) }, 'Turn off')
-        : h('button', { class: 'primary small', onclick: () => setEnabled(true) }, 'Turn on'),
-      h('button', { class: hb.enabled ? 'primary small' : 'secondary small', onclick: runNow, disabled: hb.running }, hb.running ? 'Checking…' : 'Check now'),
+        ? h('button', { class: 'secondary small', onclick: () => setEnabled(false) }, icon('power'), 'Turn off')
+        : h('button', { class: 'primary small', onclick: () => setEnabled(true) }, icon('power'), 'Turn on'),
+      h('button', { class: hb.enabled ? 'primary small' : 'secondary small', onclick: runNow, disabled: hb.running }, icon('refresh'), hb.running ? 'Checking…' : 'Check now'),
       h('span', { class: 'muted' }, hb.running ? 'Checking now.' : [
         hb.lastRun ? `Last checked ${when(hb.lastRun)}.` : 'Not checked yet.',
         hb.nextRun ? ` Next ${when(hb.nextRun)}.` : '',
@@ -1653,8 +1653,8 @@ async function renderHeartbeat(token) {
     i.nextStep ? h('p', {}, h('strong', {}, 'Next: '), i.nextStep) : null,
     h('p', { class: 'hint' }, [i.source, `${i.confidence} confidence`, when(i.createdAt)].filter(Boolean).join(' · ')),
     h('div', { class: 'heartbeat-item-actions' },
-      h('button', { class: 'secondary small', onclick: () => mark(i, 'done') }, 'Done'),
-      h('button', { class: 'secondary small', onclick: () => mark(i, 'dismissed') }, 'Not needed')))
+      h('button', { class: 'secondary small', onclick: () => mark(i, 'done') }, icon('check'), 'Done'),
+      h('button', { class: 'secondary small', onclick: () => mark(i, 'dismissed') }, icon('remove'), 'Not needed')))
 
   const inbox = h('section', { class: 'card' },
     h('h2', {}, icon('action'), 'Needs you'),
@@ -1672,7 +1672,7 @@ async function renderHeartbeat(token) {
       c.added ? h('p', {}, `${c.added} new item${c.added === 1 ? '' : 's'}.`) : null,
       c.unreachable ? h('p', { class: 'hint' }, `Couldn’t see: ${c.unreachable}`) : null)))
       : h('p', { class: 'muted' }, 'No checks yet.'),
-    hb.preferences.length ? h('div', {}, h('h3', {}, 'What it has learned'), bullets(...hb.preferences)) : null)
+    hb.preferences.length ? h('div', {}, h('h3', {}, icon('learned'), ' What it has learned'), bullets(...hb.preferences)) : null)
 
   view.replaceChildren(h('h1', {}, 'Heartbeat'), head, inbox, log)
   if (hb.running) pollTimer = setTimeout(redraw, 5000)
@@ -1808,14 +1808,14 @@ async function renderHelp(token) {
       ),
       h('p', { class: 'hint' }, 'What you say is sent to the transcription service and the AI in your setup file, the same ones that write the meeting notes. Only a Teams, Meet or Zoom link is ever read from your clipboard.'))] : []),
 
-    helpSection('day', 'scheduled', 'My day: your calendar, with an assistant’s eye',
+    helpSection('day', 'week', 'My day: your calendar, with an assistant’s eye',
       h('p', {}, 'Connect a calendar on the ', h('a', { href: '#/day' }, 'My day'), ' page: sign in once in Buddy’s own browser window, or paste the calendar’s private link. Buddy looks at the next week and points out meetings that clash, days with no break or lunch, and invitations you haven’t answered. Where something could move, it finds a time that’s free for you and writes the message.'),
       bullets(
         h('span', {}, h('strong', {}, 'It only reads. '), 'Buddy never moves, accepts or declines a meeting, and never sends the message: you copy it and send it yourself.'),
         h('span', {}, h('strong', {}, 'It sees only your calendar. '), 'A new time is free for you, but check that it suits everyone else.'),
         h('span', {}, h('strong', {}, 'Ask it. '), '“What’s my day like?”, “Do I have any clashes?”, “When am I free tomorrow?”, “What should I move?”'),
         h('span', {}, h('strong', {}, 'Where it goes. '), 'The suggestions are worked out on this computer. When you ask Buddy about your day, the next three working days go to the AI that answers you. Outlook’s page is read on this computer; Google’s goes to your AI service to pick out the events. Connecting through Claude reads the calendar with your own Claude account.'))),
-    helpSection('email', 'chats', 'Email: what needs an answer',
+    helpSection('email', 'email', 'Email: what needs an answer',
       h('p', {}, 'On ', h('a', { href: '#/day' }, 'My day'), ', press Read my Gmail. Every few hours from 7am to 8pm, Buddy looks at the last week of your inbox and lists what needs you: people waiting for a reply, things you asked that nobody has answered, and things to do. Each reply is written for you, in your style, to look over and change.'),
       bullets(
         h('span', {}, h('strong', {}, 'It never sends. '), 'Save to Gmail drafts puts the reply in your drafts, word for word as you see it, to the people it shows. You send it from Gmail.'),
@@ -1846,7 +1846,7 @@ async function renderHelp(token) {
         h('span', {}, h('strong', {}, 'During and after the meeting: '), 'whether it tells people in the chat that it’s recording, whether it reads what’s shared on screen, and whether it posts the notes in the meeting’s chat as it leaves.'),
       )),
 
-    helpSection('setup', 'lock', 'What Buddy needs (for whoever sets it up)',
+    helpSection('setup', 'key', 'What Buddy needs (for whoever sets it up)',
       h('p', {}, 'Buddy needs one ', h('strong', {}, 'setup file'), ' with the keys for the AI services it uses: a plain text file, one setting per line, like ', h('code', {}, 'AZURE_SPEECH_REGION=westus2'), '. Each person loads it once from the tray icon (', h('strong', {}, 'Load setup file…'), '); Buddy keeps a copy in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\notetaker.env' : 'server/.env'), '. ',
         h('strong', {}, 'It contains keys: '), 'send it to people directly (not to a group or channel), and make a new one if a key changes.'),
 
@@ -1910,7 +1910,7 @@ async function renderHelp(token) {
       ),
       h('p', { class: 'hint' }, 'The README in the repository has step-by-step instructions for each service, and a prompt that has an AI agent create the Azure resources for you.')),
 
-    helpSection('files', 'download', 'Where your files are',
+    helpSection('files', 'folder', 'Where your files are',
       h('p', {}, 'Everything about a meeting stays on ', desktop ? 'this computer' : 'the server', ', in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\recordings' : folder), ', one folder per meeting', desktop ? ' (tray icon → Open recordings folder)' : '', ':'),
       bullets(
         h('span', {}, 'the audio, in 25-second pieces'),
@@ -1919,7 +1919,7 @@ async function renderHelp(token) {
       ),
       h('p', {}, 'Nothing is stored in the cloud. To transcribe and write notes, the audio goes to Azure AI Speech and the transcript to Azure OpenAI (or Claude), under the keys in your setup file. Deleting a meeting in Buddy deletes its folder.')),
 
-    helpSection('trouble', 'tip', 'When something goes wrong',
+    helpSection('trouble', 'trouble', 'When something goes wrong',
       bullets(
         h('span', {}, h('strong', {}, 'It never shows up in the lobby. '), 'Give it a minute. Check the link is the meeting’s join link, not a chat link, and the passcode if there is one. On the meeting’s page, open ', h('strong', {}, 'Technical details'), ' at the bottom: its log says what it saw.'),
         h('span', {}, h('strong', {}, 'Nobody let it in. '), 'It waits five minutes in the lobby, then gives up. Press ', h('strong', {}, 'Try again'), ' on the meeting’s page.'),
@@ -1976,7 +1976,7 @@ function renderSignIn() {
   document.title = 'Sign in · Buddy'
   const back = encodeURIComponent(location.hash && location.hash !== '#/signin-failed' ? `/${location.hash}` : '/')
   view.replaceChildren(h('section', { class: 'card signin-card', 'aria-labelledby': 'signin-title' },
-    h('span', { class: 'brand-mark big', 'aria-hidden': 'true' }, icon('brand')),
+    h('img', { class: 'brand-mark big', src: '/favicon.svg', alt: '', width: 56, height: 56 }),
     h('h1', { id: 'signin-title' }, 'Sign in to Buddy'),
     h('p', { class: 'muted' }, 'Use your work account, the one you use for Outlook and Teams.'),
     h('a', { class: 'btn primary signin-btn', href: `/api/auth/login?returnTo=${back}` }, icon('microsoft'), 'Sign in with Microsoft'),
