@@ -813,3 +813,28 @@ input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
 .heartbeat-log li { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
 .heartbeat-log li:last-child { border-bottom: 0; }
 .heartbeat-log p { margin: 4px 0 0; }
+
+/* My day */
+.day-load { margin-left: 10px; font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.day-list, .day-calendars { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.day-event { display: grid; grid-template-columns: 148px 1fr auto; gap: 12px; align-items: center; padding: 10px 14px; border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: 12px; }
+.day-event.clash { border-left-color: var(--bad); }
+.day-event.free { border-left-color: var(--line); }
+.day-event.over { opacity: .55; }
+.day-event button { white-space: nowrap; }
+.day-time { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.day-what { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; }
+.day-what .hint { margin: 0; flex-basis: 100%; }
+.day-what .hint:empty { display: none; }
+.heartbeat-item .day-move { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 14px; }
+.day-move span:first-child { color: var(--muted); text-decoration: line-through; }
+.day-message { white-space: pre-wrap; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--brand) 6%, transparent); user-select: all; }
+.day-connect .row { display: flex; gap: 8px; margin: 8px 0; }
+.day-connect input { flex: 1; min-width: 0; font: inherit; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); }
+.day-connect summary, .heartbeat-item summary, .card > details > summary { cursor: pointer; font-size: 14px; color: var(--brand); }
+.day-connect summary::before, .heartbeat-item summary::before { content: "\25B8\00A0"; }
+.day-connect [open] > summary::before, .heartbeat-item [open] > summary::before { content: "\25BE\00A0"; }
+.day-calendars li { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.day-hours { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+.day-hours input { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+@media (max-width: 640px) { .day-event { grid-template-columns: 1fr; gap: 6px; } .day-event button { justify-self: start; } .day-connect .row { flex-direction: column; } }

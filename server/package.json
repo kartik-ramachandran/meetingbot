@@ -20,6 +20,7 @@
     "@azure/identity": "^4.13.3",
     "@azure/storage-blob": "^12.34.0",
     "@azure/storage-queue": "^12.32.0",
+    "ical.js": "^2.2.1",
     "openai": "^6.49.0",
     "pg": "^8.23.1",
     "sherpa-onnx-node": "^1.13.8",

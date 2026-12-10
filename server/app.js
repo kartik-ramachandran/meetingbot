@@ -44,6 +44,7 @@ import { readBody, send } from './respond.js'
 import * as auth from './auth.js'
 import { handleAssistant, handleLook, handleRead } from './assistant.js'
 import * as heartbeat from './heartbeat.js'
+import * as pa from './pa.js'
 import { importChat, readImportedChat, removeChat } from './teamschat.js'
 import { LIVE_WORK_HERE, BLOB } from './config.js'
 
@@ -619,6 +620,30 @@ export async function handleApp(req, res, { port }) {
   if (heartbeatItem && req.method === 'POST') {
     const body = await readJson(req)
     return send(res, 200, heartbeat.updateItem(user, heartbeatItem[1], { status: body.status, announced: body.announced }))
+  }
+
+  // My day: the calendar, and what could move (pa.js). Nothing here changes a calendar.
+  if (pathname === '/api/app/day' && req.method === 'GET') return send(res, 200, await pa.view(user))
+  if (pathname === '/api/app/day/calendars' && req.method === 'POST') {
+    await pa.addCalendar(user, await readJson(req))
+    return send(res, 201, await pa.view(user))
+  }
+  if (pathname === '/api/app/day/refresh' && req.method === 'POST') {
+    pa.refresh(user, { all: true }).catch(e => console.error('[day]', e.message))
+    return send(res, 202, { reading: true })
+  }
+  if (pathname === '/api/app/day/hours' && req.method === 'POST') {
+    pa.setHours(user, await readJson(req))
+    return send(res, 200, await pa.view(user))
+  }
+  const dayItem = /^\/api\/app\/day\/(calendars|suggestions)\/([a-f0-9]{8})$/.exec(pathname)
+  if (dayItem?.[1] === 'calendars' && req.method === 'DELETE') {
+    pa.removeCalendar(user, dayItem[2])
+    return send(res, 200, await pa.view(user))
+  }
+  if (dayItem?.[1] === 'suggestions' && req.method === 'POST') {
+    pa.closeSuggestion(user, dayItem[2], (await readJson(req)).status)
+    return send(res, 200, await pa.view(user))
   }
 
   if (pathname === '/api/app/say' && req.method === 'POST') {

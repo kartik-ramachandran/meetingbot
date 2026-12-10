@@ -1314,6 +1314,130 @@ async function renderSettings(token) {
 }
 
 // ---------------------------------------------------------------------------
+// My day: the calendar, what clashes and what could move (server/pa.js)
+
+const SUGGESTION = {
+  clash: ['Clash', 'bad'], reply: ['Needs an answer', 'wait'], full: ['Full day', 'wait'], marathon: ['No break', 'wait'],
+  lunch: ['No lunch', ''], hours: ['Out of hours', ''], focus: ['Focus time', 'ok'],
+}
+
+async function renderDay(token) {
+  let day
+  try { day = await api('/api/app/day') }
+  catch (e) {
+    if (token === renderToken) view.replaceChildren(h('div', { class: 'card' }, h('p', {}, e.message)))
+    return
+  }
+  if (token !== renderToken) return
+  drawDay(day, token)
+}
+
+function drawDay(day, token) {
+  const again = () => { if (token === renderToken) renderDay(token) }
+  const act = async (path, options) => {
+    try { const next = await api(path, options); if (token === renderToken) drawDay(next, token) }
+    catch (e) { toast(e.message) }
+  }
+  const clock = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const span = (a, b) => `${clock(a)} – ${clock(b)}`
+  const hoursOf = m => (m < 60 ? `${m} min` : `${Math.round(m / 30) / 2} h`)
+
+  // One suggestion: what is wrong, where it could go, and a message to send.
+  const suggestion = s => {
+    const [label, tone] = SUGGESTION[s.kind] || ['Suggestion', '']
+    const close = status => act(`/api/app/day/suggestions/${s.id}`, { method: 'POST', body: JSON.stringify({ status }) })
+    const copy = s.move?.message && h('button', { class: 'primary small', type: 'button', onclick: async () => {
+      try { await navigator.clipboard.writeText(s.move.message); toast('Message copied. Paste it to them.') } catch { toast('Couldn’t copy — select the text instead') }
+    } }, icon('copy'), 'Copy message')
+    return h('li', { class: `heartbeat-item P${s.priority - 1}` },
+      h('div', { class: 'heartbeat-item-head' }, h('span', { class: `pill ${tone}` }, label), h('strong', {}, s.title)),
+      h('p', {}, s.why),
+      s.move && h('p', { class: 'day-move' }, h('span', {}, `${when(s.move.from.start)}`), h('span', { 'aria-hidden': 'true' }, '→'), h('strong', {}, `${when(s.move.to.start).replace(/, [^,]*$/, '')}, ${span(s.move.to.start, s.move.to.end)}`)),
+      s.move?.message && h('details', {}, h('summary', {}, 'The message'), h('p', { class: 'day-message' }, s.move.message)),
+      h('div', { class: 'heartbeat-item-actions' }, copy,
+        s.event?.url && h('a', { class: 'btn secondary small', href: s.event.url, target: '_blank', rel: 'noopener' }, 'Open in calendar'),
+        h('button', { class: 'secondary small', type: 'button', onclick: () => close('done') }, 'Done'),
+        h('button', { class: 'secondary small', type: 'button', onclick: () => close('dismissed') }, 'Not needed')))
+  }
+
+  const send = async (e, button) => {
+    if (!confirm(`Send Buddy to “${e.title}”? It will ask to join ${Date.parse(e.start) > Date.now() ? `at ${clock(e.start)}` : 'now'} and record the meeting.`)) return
+    button.disabled = true
+    try {
+      const rec = await api('/api/app/meetings', { method: 'POST', body: JSON.stringify({ url: e.link, joinAt: e.start }) })
+      toast(rec.shared ? 'Buddy is already going to that one.' : 'Buddy will be there.')
+    } catch (err) { toast(err.message); button.disabled = false }
+  }
+  const event = e => {
+    const over = Date.parse(e.end) < Date.now()
+    const button = e.link && !over && !e.allDay && h('button', { class: 'secondary small', type: 'button' }, icon('robot'), 'Send Buddy')
+    button?.addEventListener('click', () => send(e, button))
+    return h('li', { class: `day-event${e.clash ? ' clash' : ''}${over ? ' over' : ''}${e.busy === false || e.reply === 'declined' ? ' free' : ''}` },
+      h('span', { class: 'day-time' }, e.allDay ? 'All day' : span(e.start, e.end)),
+      h('span', { class: 'day-what' }, h('strong', {}, e.title),
+        e.clash && h('span', { class: 'pill bad' }, 'Clash'), e.reply === 'waiting' && h('span', { class: 'pill wait' }, 'Not answered'),
+        h('span', { class: 'hint' }, [e.names.length ? `with ${e.names.slice(0, 3).join(', ')}${e.people > 3 ? ` and ${e.people - 3} more` : ''}` : null, e.where && !/^https?:/.test(e.where) ? e.where : null].filter(Boolean).join(' · '))),
+      button)
+  }
+
+  const address = h('input', { id: 'day-link', type: 'url', placeholder: 'https://…/basic.ics', autocomplete: 'off', spellcheck: 'false' })
+  const connect = async (body, button) => {
+    const label = button.textContent
+    button.disabled = true; button.textContent = 'Reading it…'
+    try { const next = await api('/api/app/day/calendars', { method: 'POST', body: JSON.stringify(body) }); toast('Connected.'); if (token === renderToken) drawDay(next, token) }
+    catch (e) { problem.textContent = e.message; problem.hidden = false; button.disabled = false; button.textContent = label }
+  }
+  const problem = h('p', { class: 'alert bad', hidden: true, role: 'alert' })
+  const addLink = h('button', { class: 'primary small', type: 'button' }, 'Connect')
+  addLink.addEventListener('click', () => (address.value.trim() ? connect({ kind: 'link', address: address.value }, addLink) : address.focus()))
+  const useClaude = h('button', { class: 'secondary small', type: 'button' }, 'Use my Claude account')
+  useClaude.addEventListener('click', () => connect({ kind: 'claude' }, useClaude))
+  const adding = h('div', { class: 'day-connect' },
+    h('label', { for: 'day-link' }, h('strong', {}, 'Paste your calendar’s private link')),
+    h('div', { class: 'row' }, address, addLink),
+    h('details', {}, h('summary', {}, 'Where do I find it?'), h('ul', { class: 'help-list' },
+      h('li', {}, h('strong', {}, 'Google: '), 'on a computer, calendar.google.com → Settings → your calendar on the left → Integrate calendar → copy “Secret address in iCal format”.'),
+      h('li', {}, h('strong', {}, 'Outlook: '), 'outlook.com → Settings → Calendar → Shared calendars → Publish a calendar → copy the ICS link. A work calendar may have this switched off; check your employer is happy for you to connect it.'),
+      h('li', {}, h('strong', {}, 'iCloud: '), 'share the calendar as a Public Calendar and copy the link.')),
+      h('p', { class: 'hint' }, 'Anyone with this link can read your calendar, so treat it like a password. Buddy keeps it on this computer and never shows it again.')),
+    day.canUseClaude && !day.calendars.some(c => c.kind === 'claude') && h('p', {}, 'Or, if Google Calendar is connected to your Claude account (claude.ai → Settings → Connectors): ', useClaude),
+    problem)
+
+  const sections = [h('h1', {}, 'My day')]
+  if (!day.calendars.length) {
+    sections.push(h('section', { class: 'card' },
+      h('h2', {}, icon('scheduled'), 'Connect your calendar'),
+      h('p', {}, 'Buddy looks at the week ahead and tells you what clashes, where you have no break, and what could move and to when. It writes the message for you to send.'),
+      h('p', { class: 'hint' }, 'It only reads. It never moves, accepts, declines or sends anything.'), adding))
+  } else {
+    sections.push(h('section', { class: 'card' }, h('h2', {}, icon('tip'), 'What I’d change'),
+      day.suggestions.length ? h('ul', { class: 'heartbeat-list' }, day.suggestions.map(suggestion))
+        : h('p', { class: 'muted' }, day.reading && !day.calendars.some(c => c.readAt) ? 'Reading your calendar…' : 'Nothing. Your week looks fine.'),
+      day.suggestions.some(s => s.move) && h('p', { class: 'hint' }, 'Buddy can only see your calendar, so check a new time suits everyone else.')))
+    for (const d of day.days) {
+      if (!d.events.length && ![day.days[0], day.days[1]].includes(d)) continue
+      sections.push(h('section', { class: 'card' },
+        h('h2', {}, d.name[0].toUpperCase() + d.name.slice(1), h('span', { class: 'day-load' }, d.meetings ? `${d.meetings} meeting${d.meetings === 1 ? '' : 's'} · ${hoursOf(d.minutes)}` : 'Free')),
+        d.events.length ? h('ul', { class: 'day-list' }, d.events.map(event)) : h('p', { class: 'muted' }, 'Nothing on.')))
+    }
+    const from = h('input', { type: 'time', value: day.hours.start, 'aria-label': 'Start of your working day' })
+    const until = h('input', { type: 'time', value: day.hours.end, 'aria-label': 'End of your working day' })
+    const keep = () => act('/api/app/day/hours', { method: 'POST', body: JSON.stringify({ start: from.value, end: until.value }) })
+    from.addEventListener('change', keep); until.addEventListener('change', keep)
+    sections.push(h('section', { class: 'card' }, h('h2', {}, icon('scheduled'), 'Calendars'),
+      h('ul', { class: 'day-calendars' }, day.calendars.map(c => h('li', {},
+        h('span', {}, h('strong', {}, c.name), h('span', { class: 'hint' }, c.reading ? ' Reading…' : c.readAt ? ` Read ${when(c.readAt).replace('Today, ', 'at ')}.` : ''), c.error && h('span', { class: 'bad' }, ` ${c.error}`)),
+        h('button', { class: 'secondary small', type: 'button', onclick: () => { if (confirm(`Stop reading “${c.name}”?`)) act(`/api/app/day/calendars/${c.id}`, { method: 'DELETE' }) } }, 'Remove')))),
+      h('div', { class: 'heartbeat-actions' },
+        h('button', { class: 'secondary small', type: 'button', disabled: day.reading, onclick: async () => { try { await api('/api/app/day/refresh', { method: 'POST', body: '{}' }) } catch (e) { toast(e.message) } again() } }, day.reading ? 'Reading…' : 'Read again'),
+        h('span', { class: 'day-hours' }, 'I work from ', from, ' to ', until)),
+      h('details', {}, h('summary', {}, 'Connect another calendar'), adding)))
+  }
+  view.replaceChildren(...sections)
+  if (day.reading) pollTimer = setTimeout(again, 2500)
+}
+
+// ---------------------------------------------------------------------------
 // Heartbeat: what needs you, checked a few times a day (server/heartbeat.js)
 
 const PRIORITY = {
@@ -1426,7 +1550,7 @@ async function renderHelp(token) {
   const contents = [
     ['start', 'Getting started'], ['send', 'Sending Buddy'], ['platforms', 'Teams, Meet and Zoom'], ['during', 'During and after the meeting'],
     ...(desktop ? [['talk', 'Talking to Buddy']] : []),
-    ['heartbeat', 'Heartbeat'],
+    ['day', 'My day'], ['heartbeat', 'Heartbeat'],
     ['settings', 'Settings'], ['setup', 'What Buddy needs'], ['files', 'Where your files are'], ['trouble', 'When something goes wrong'],
   ]
 
@@ -1530,6 +1654,13 @@ async function renderHelp(token) {
       ),
       h('p', { class: 'hint' }, 'What you say is sent to the transcription service and the AI in your setup file, the same ones that write the meeting notes. Only a Teams, Meet or Zoom link is ever read from your clipboard.'))] : []),
 
+    helpSection('day', 'scheduled', 'My day: your calendar, with an assistant’s eye',
+      h('p', {}, 'Connect a calendar on the ', h('a', { href: '#/day' }, 'My day'), ' page. Buddy looks at the next week and points out meetings that clash, days with no break or lunch, and invitations you haven’t answered. Where something could move, it finds a time that’s free for you and writes the message.'),
+      bullets(
+        h('span', {}, h('strong', {}, 'It only reads. '), 'Buddy never moves, accepts or declines a meeting, and never sends the message: you copy it and send it yourself.'),
+        h('span', {}, h('strong', {}, 'It sees only your calendar. '), 'A new time is free for you, but check that it suits everyone else.'),
+        h('span', {}, h('strong', {}, 'Ask it. '), '“What’s my day like?”, “Do I have any clashes?”, “When am I free tomorrow?”, “What should I move?”'),
+        h('span', {}, h('strong', {}, 'Where it goes. '), 'The suggestions are worked out on this computer. When you ask Buddy about your day, the next three working days go to the AI that answers you. Connecting through Claude reads the calendar with your own Claude account.'))),
     helpSection('heartbeat', 'heartbeat', 'Heartbeat: what needs you',
       h('p', {}, 'Heartbeat checks your work in the background, every hour from 7am to 6pm on weekdays, and keeps a list on the ', h('a', { href: '#/heartbeat' }, 'Heartbeat'), ' page: P0 for today, P1 for this week, P2 good to know. Each has where it came from, how sure it is, and one next step. For a P0 the robot walks over.'),
       bullets(
@@ -1708,8 +1839,9 @@ async function route() {
   const onSettings = location.hash === '#/settings'
   const onHelp = location.hash === '#/help'
   const onHeartbeat = location.hash === '#/heartbeat'
+  const onDay = location.hash === '#/day'
   for (const link of document.querySelectorAll('.top nav a')) {
-    const here = onSettings ? link.hash === '#/settings' : onHelp ? link.hash === '#/help' : onHeartbeat ? link.hash === '#/heartbeat' : link.hash === '#/' && !m
+    const here = onSettings ? link.hash === '#/settings' : onHelp ? link.hash === '#/help' : onHeartbeat ? link.hash === '#/heartbeat' : onDay ? link.hash === '#/day' : link.hash === '#/' && !m
     if (here) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
@@ -1727,6 +1859,10 @@ async function route() {
     document.title = 'Heartbeat · Buddy'
     view.replaceChildren(h('p', { class: 'muted' }, 'Loading…'))
     renderHeartbeat(token)
+  } else if (onDay) {
+    document.title = 'My day · Buddy'
+    view.replaceChildren(h('p', { class: 'muted' }, 'Loading…'))
+    renderDay(token)
   } else {
     selectedTab = 'notes'
     document.title = 'Buddy'

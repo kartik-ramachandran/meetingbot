@@ -171,6 +171,27 @@ is off it matches file names in Desktop, Documents, Downloads and OneDrive.
   never leaves the computer; with Claude Code, it goes to that person's own
   Claude account.
 
+### My day: an assistant for your calendar
+
+The **My day** page looks at the week ahead and says what it would change:
+meetings that clash, days with no break or no lunch, invitations waiting for an
+answer, and time worth keeping for focused work. Where something could move, it
+finds a time you are free and writes the message to send. Meetings with a
+Teams, Meet or Zoom link get a **Send Buddy** button.
+
+- **Connecting a calendar:** paste its private link (Google's "Secret address
+  in iCal format", or the published ICS link from Outlook or iCloud). Or, with
+  Google Calendar connected to your Claude account (claude.ai → Settings →
+  Connectors), choose **Use my Claude account**: the Claude CLI reads it, with
+  only the tools that list events allowed.
+- **It only reads.** Nothing in it can move, accept, decline or send anything.
+- **Asking:** "what's my day like?", "do I have any clashes?", "when am I free
+  tomorrow?", "what should I move?"
+- **Where it goes:** clashes and free times are worked out on the computer, by
+  `server/planner.js`, not by the AI. When you ask out loud, the next three
+  working days go to the AI that answers. Events are kept in memory only; a private
+  link is kept in `pa.json`, encrypted when `DATA_KEY` is set.
+
 ### Heartbeat: what needs you
 
 Like ChatGPT's "dots": Buddy checks your work in the background and keeps a
