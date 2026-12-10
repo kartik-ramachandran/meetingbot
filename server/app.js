@@ -638,7 +638,7 @@ export async function handleApp(req, res, { port }) {
   }
   const dayItem = /^\/api\/app\/day\/(calendars|suggestions)\/([a-f0-9]{8})$/.exec(pathname)
   if (dayItem?.[1] === 'calendars' && req.method === 'DELETE') {
-    pa.removeCalendar(user, dayItem[2])
+    await pa.removeCalendar(user, dayItem[2])
     return send(res, 200, await pa.view(user))
   }
   if (dayItem?.[1] === 'suggestions' && req.method === 'POST') {

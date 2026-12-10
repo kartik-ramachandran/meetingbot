@@ -179,7 +179,12 @@ answer, and time worth keeping for focused work. Where something could move, it
 finds a time you are free and writes the message to send. Meetings with a
 Teams, Meet or Zoom link get a **Send Buddy** button.
 
-- **Connecting a calendar:** paste its private link (Google's "Secret address
+- **Connecting a calendar:** in the Windows app, sign in with **Buddy's
+  browser**: a separate Chrome (or Edge) of its own, which cannot see your
+  everyday one. You sign in once, in an ordinary window; after that Buddy opens
+  the calendar in the background every half hour and reads the words on the
+  page, and the AI in the setup file picks out the events. It never clicks or
+  types. Removing the calendar signs it out. Or paste a private link (Google's "Secret address
   in iCal format", or the published ICS link from Outlook or iCloud). Or, with
   Google Calendar connected to your Claude account (claude.ai → Settings →
   Connectors), choose **Use my Claude account**: the Claude CLI reads it, with
@@ -187,7 +192,8 @@ Teams, Meet or Zoom link get a **Send Buddy** button.
 - **It only reads.** Nothing in it can move, accept, decline or send anything.
 - **Asking:** "what's my day like?", "do I have any clashes?", "when am I free
   tomorrow?", "what should I move?"
-- **Where it goes:** clashes and free times are worked out on the computer, by
+- **Where it goes:** a calendar read in the browser goes to your AI service,
+  as the words on its page, when it has changed. Clashes and free times are worked out on the computer, by
   `server/planner.js`, not by the AI. When you ask out loud, the next three
   working days go to the AI that answers. Events are kept in memory only; a private
   link is kept in `pa.json`, encrypted when `DATA_KEY` is set.

@@ -11,17 +11,19 @@
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, createHash } from 'node:crypto'
 import * as store from './store.js'
 import { HOSTED } from './config.js'
 import { seal, open } from './secrets.js'
-import { readLink, readClaude, calendarAddress } from './calendar.js'
+import { readLink, readClaude, eventsFromPages, calendarAddress } from './calendar.js'
+import { SITES, browserName, signIn, readSite, forget } from './browser.js'
+import { ask } from './summarise.js'
 import { claudeCliAvailable } from './providers.js'
 import { suggest, dayPlan, freeTimes, clock, HOURS } from './planner.js'
 
 const FILE = process.env.PA_FILE || path.join(path.dirname(path.resolve(store.OUT)), 'pa.json')
 // A link costs nothing to read again; asking Claude uses that person's account.
-const FRESH_MS = { link: 10 * 60_000, claude: 60 * 60_000 }
+const FRESH_MS = { link: 10 * 60_000, claude: 60 * 60_000, browser: 30 * 60_000 }
 const DAYS = 8
 const fail = (status, message) => Object.assign(new Error(message), { status })
 const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
@@ -42,6 +44,14 @@ const seen = new Map()
 const readers = {
   link: (s, from, to, user) => readLink(open(s.address), from, to, { me: user.email || null }),
   claude: (s, from, to) => readClaude(from, to),
+  browser: async (s, from, to) => {
+    const pages = await readSite(s.site, from)
+    // The same page as last time needs no thinking about.
+    const print = createHash('sha1').update(from.toDateString() + pages.map(p => p.text).join()).digest('hex')
+    const last = seen.get(s.id)
+    if (last?.print === print && last.events) return { events: last.events, print }
+    return { events: await eventsFromPages(pages, from, to, { think: ask }), print }
+  },
 }
 
 async function readSource(source, user) {
@@ -52,7 +62,7 @@ async function readSource(source, user) {
   const busy = (async () => {
     try {
       const got = await readers[source.kind](source, from, to, user)
-      seen.set(source.id, { at: Date.now(), events: got.events, error: null })
+      seen.set(source.id, { at: Date.now(), events: got.events, print: got.print, error: null })
       if (got.name && !source.named) { source.name = clip(got.name, 80); save() }
       console.log(`[day]   read a calendar (${source.kind}): ${got.events.length} event(s)`)
     } catch (e) {
@@ -70,6 +80,21 @@ const stale = s => { const r = seen.get(s.id); return !r?.busy && Date.now() - M
 /** Read again whatever is out of date, or everything. Resolves when done. */
 export async function refresh(user, { all = false } = {}) {
   await Promise.all(mine(user).sources.filter(s => all || stale(s)).map(s => readSource(s, user)))
+}
+
+/**
+ * Keep every connected calendar read, from 6am to 10pm, so an answer is ready
+ * when someone asks. Only on one computer: hosted, it is read when looked at.
+ */
+export function startDay() {
+  if (HOSTED) return
+  const tick = () => {
+    const hour = new Date().getHours()
+    if (hour < 6 || hour >= 22) return
+    for (const [id, me] of Object.entries(load().users)) if (me.sources.length) refresh({ id, local: id === 'local' }).catch(() => {})
+  }
+  setTimeout(tick, 20_000).unref()
+  setInterval(tick, 5 * 60_000).unref()
 }
 
 /** Every event from every calendar, the same one in two calendars only once. */
@@ -92,7 +117,9 @@ export async function view(user, { now = Date.now() } = {}) {
   const suggestions = suggest(events, { now, hours: me.hours, limit: 20 }).filter(s => !me.closed[s.id]).slice(0, 8)
   const today = new Date(now)
   return {
-    calendars: me.sources.map(s => { const r = seen.get(s.id); return { id: s.id, kind: s.kind, name: s.name, readAt: r?.at ? new Date(r.at).toISOString() : null, reading: Boolean(r?.busy), error: r?.error || null, code: r?.code || null } }),
+    calendars: me.sources.map(s => { const r = seen.get(s.id); return { id: s.id, kind: s.kind, site: s.site, name: s.name, readAt: r?.at ? new Date(r.at).toISOString() : null, reading: Boolean(r?.busy), error: r?.error || null, code: r?.code || null } }),
+    browser: browserName(),
+    signingIn: signingIn.get(user.id || 'local') || null,
     canUseClaude: !HOSTED && await claudeCliAvailable(),
     reading: me.sources.some(s => seen.get(s.id)?.busy),
     hours: me.hours,
@@ -102,8 +129,9 @@ export async function view(user, { now = Date.now() } = {}) {
 }
 
 /** Connect a calendar: a private link, or the Claude CLI. It is read once first, so a bad one is refused. */
-export async function addCalendar(user, { kind, address, name } = {}) {
+export async function addCalendar(user, { kind, address, name, site } = {}) {
   const me = mine(user)
+  if (kind === 'browser') return openBrowser(user, site)
   if (me.sources.length >= 6) throw fail(400, 'That’s six calendars already. Remove one first.')
   const source = { id: randomBytes(4).toString('hex'), kind, name: clip(name, 80) || (kind === 'claude' ? 'Google Calendar' : 'Calendar'), named: Boolean(clip(name, 80)) }
   if (kind === 'link') {
@@ -122,12 +150,48 @@ export async function addCalendar(user, { kind, address, name } = {}) {
   save()
 }
 
-export function removeCalendar(user, id) {
+// Someone signing in, in Buddy's browser: user -> { site, state: 'open' | 'reading' | 'failed', error }.
+const signingIn = new Map()
+
+/**
+ * Sign in to a calendar in Buddy's browser (again, if it is already connected).
+ * Answers at once: the window may be open for minutes, and the page watches.
+ */
+function openBrowser(user, site) {
+  if (!SITES[site]) throw fail(400, 'Choose which calendar to sign in to.')
+  if (!browserName()) throw fail(400, 'Signing in with a browser only works in the Buddy app on Windows.')
+  const key = user.id || 'local', me = mine(user)
+  if (['open', 'reading'].includes(signingIn.get(key)?.state)) throw fail(409, 'Buddy’s browser window is already open. Finish there and close it first.')
+  signingIn.set(key, { site, state: 'open' })
+  ;(async () => {
+    const was = me.sources.find(s => s.kind === 'browser' && s.site === site)
+    const source = was || { id: randomBytes(4).toString('hex'), kind: 'browser', site, name: SITES[site].name, named: true }
+    try {
+      await signIn(site)
+      signingIn.set(key, { site, state: 'reading' })
+      await readSource(source, user)
+      const result = seen.get(source.id)
+      if (result?.error) throw new Error(result.error)
+      if (!was) { me.sources.push(source); save() }
+      signingIn.delete(key)
+    } catch (e) {
+      if (!was) seen.delete(source.id)
+      signingIn.set(key, { site, state: 'failed', error: clip(e.message, 200) })
+    }
+  })()
+}
+
+export async function removeCalendar(user, id) {
   const me = mine(user)
-  if (!me.sources.some(s => s.id === id)) throw fail(404, 'That calendar is gone already.')
+  const source = me.sources.find(s => s.id === id)
+  if (!source) throw fail(404, 'That calendar is gone already.')
   me.sources = me.sources.filter(s => s.id !== id)
   seen.delete(id)
   save()
+  // The last one read in the browser: sign out of it, rather than leave it signed in unseen.
+  if (source.kind === 'browser' && !Object.values(load().users).some(u => u.sources.some(s => s.kind === 'browser'))) {
+    await forget().catch(e => console.error(`[day]   could not clear Buddy’s browser: ${e.message}`))
+  }
 }
 
 export function setHours(user, { start, end } = {}) {

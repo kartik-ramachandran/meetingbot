@@ -1392,7 +1392,21 @@ function drawDay(day, token) {
   addLink.addEventListener('click', () => (address.value.trim() ? connect({ kind: 'link', address: address.value }, addLink) : address.focus()))
   const useClaude = h('button', { class: 'secondary small', type: 'button' }, 'Use my Claude account')
   useClaude.addEventListener('click', () => connect({ kind: 'claude' }, useClaude))
-  const adding = h('div', { class: 'day-connect' },
+  // Signing in, in Buddy's own browser window.
+  const signing = day.signingIn
+  const open = site => act('/api/app/day/calendars', { method: 'POST', body: JSON.stringify({ kind: 'browser', site }) })
+  const sites = [['google', 'Google Calendar'], ['outlook', 'Outlook.com'], ['office', 'Outlook (work or school)']]
+  const signInBox = day.browser && h('div', { class: 'day-signin' },
+    h('p', {}, h('strong', {}, `Sign in with Buddy’s browser`)),
+    signing?.state === 'open' ? h('p', { class: 'alert info', role: 'status' }, `A ${day.browser} window has opened. Sign in there, wait until you can see your calendar, then close that window.`)
+      : signing?.state === 'reading' ? h('p', { class: 'alert info', role: 'status' }, 'Reading your calendar. This takes up to a minute…')
+        : [
+          signing?.state === 'failed' && h('p', { class: 'alert bad', role: 'alert' }, signing.error),
+          h('div', { class: 'heartbeat-actions' }, sites.filter(([site]) => !day.calendars.some(c => c.site === site)).map(([site, label], i) =>
+            h('button', { class: `${i ? 'secondary' : 'primary'} small`, type: 'button', onclick: () => open(site) }, label))),
+          h('p', { class: 'hint' }, `It opens a separate ${day.browser} that’s only for Buddy: it can’t see your other tabs, passwords or accounts. You sign in once; after that Buddy reads the calendar in the background, and your AI service picks out the events. For a work calendar, check your employer is happy with that.`)])
+  const adding = h('div', { class: 'day-connect' }, signInBox,
+    h(day.browser ? 'details' : 'div', {}, day.browser && h('summary', {}, 'Other ways to connect'),
     h('label', { for: 'day-link' }, h('strong', {}, 'Paste your calendar’s private link')),
     h('div', { class: 'row' }, address, addLink),
     h('details', {}, h('summary', {}, 'Where do I find it?'), h('ul', { class: 'help-list' },
@@ -1400,7 +1414,7 @@ function drawDay(day, token) {
       h('li', {}, h('strong', {}, 'Outlook: '), 'outlook.com → Settings → Calendar → Shared calendars → Publish a calendar → copy the ICS link. A work calendar may have this switched off; check your employer is happy for you to connect it.'),
       h('li', {}, h('strong', {}, 'iCloud: '), 'share the calendar as a Public Calendar and copy the link.')),
       h('p', { class: 'hint' }, 'Anyone with this link can read your calendar, so treat it like a password. Buddy keeps it on this computer and never shows it again.')),
-    day.canUseClaude && !day.calendars.some(c => c.kind === 'claude') && h('p', {}, 'Or, if Google Calendar is connected to your Claude account (claude.ai → Settings → Connectors): ', useClaude),
+    day.canUseClaude && !day.calendars.some(c => c.kind === 'claude') && h('p', {}, 'Or, if Google Calendar is connected to your Claude account (claude.ai → Settings → Connectors): ', useClaude)),
     problem)
 
   const sections = [h('h1', {}, 'My day')]
@@ -1427,6 +1441,7 @@ function drawDay(day, token) {
     sections.push(h('section', { class: 'card' }, h('h2', {}, icon('scheduled'), 'Calendars'),
       h('ul', { class: 'day-calendars' }, day.calendars.map(c => h('li', {},
         h('span', {}, h('strong', {}, c.name), h('span', { class: 'hint' }, c.reading ? ' Reading…' : c.readAt ? ` Read ${when(c.readAt).replace('Today, ', 'at ')}.` : ''), c.error && h('span', { class: 'bad' }, ` ${c.error}`)),
+        c.code === 'signed-out' && h('button', { class: 'primary small', type: 'button', onclick: () => open(c.site) }, 'Sign in again'),
         h('button', { class: 'secondary small', type: 'button', onclick: () => { if (confirm(`Stop reading “${c.name}”?`)) act(`/api/app/day/calendars/${c.id}`, { method: 'DELETE' }) } }, 'Remove')))),
       h('div', { class: 'heartbeat-actions' },
         h('button', { class: 'secondary small', type: 'button', disabled: day.reading, onclick: async () => { try { await api('/api/app/day/refresh', { method: 'POST', body: '{}' }) } catch (e) { toast(e.message) } again() } }, day.reading ? 'Reading…' : 'Read again'),
@@ -1434,7 +1449,7 @@ function drawDay(day, token) {
       h('details', {}, h('summary', {}, 'Connect another calendar'), adding)))
   }
   view.replaceChildren(...sections)
-  if (day.reading) pollTimer = setTimeout(again, 2500)
+  if (day.reading || ['open', 'reading'].includes(signing?.state)) pollTimer = setTimeout(again, 2500)
 }
 
 // ---------------------------------------------------------------------------
@@ -1655,7 +1670,7 @@ async function renderHelp(token) {
       h('p', { class: 'hint' }, 'What you say is sent to the transcription service and the AI in your setup file, the same ones that write the meeting notes. Only a Teams, Meet or Zoom link is ever read from your clipboard.'))] : []),
 
     helpSection('day', 'scheduled', 'My day: your calendar, with an assistant’s eye',
-      h('p', {}, 'Connect a calendar on the ', h('a', { href: '#/day' }, 'My day'), ' page. Buddy looks at the next week and points out meetings that clash, days with no break or lunch, and invitations you haven’t answered. Where something could move, it finds a time that’s free for you and writes the message.'),
+      h('p', {}, 'Connect a calendar on the ', h('a', { href: '#/day' }, 'My day'), ' page: sign in once in Buddy’s own browser window, or paste the calendar’s private link. Buddy looks at the next week and points out meetings that clash, days with no break or lunch, and invitations you haven’t answered. Where something could move, it finds a time that’s free for you and writes the message.'),
       bullets(
         h('span', {}, h('strong', {}, 'It only reads. '), 'Buddy never moves, accepts or declines a meeting, and never sends the message: you copy it and send it yourself.'),
         h('span', {}, h('strong', {}, 'It sees only your calendar. '), 'A new time is free for you, but check that it suits everyone else.'),

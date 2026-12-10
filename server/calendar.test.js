@@ -63,7 +63,7 @@ test('the CLI may only read the calendar', () => {
 
 test('the CLI’s answer is checked before it is believed', async () => {
   const answer = JSON.stringify({ events: [{ id: 'a', title: 'Good', start: '2026-12-08T10:00:00+13:00', end: '2026-12-08T11:00:00+13:00', others: ['Priya', { name: 'Sam' }], mine: true, reply: 'accepted', url: 'javascript:alert(1)', link: 'https://evil.example' },
-    { title: 'Backwards', start: '2026-12-08T11:00:00Z', end: '2026-12-08T10:00:00Z' }, { title: 'No time' }, null, { title: 'Day off', start: '2026-12-09', end: '2026-12-10' }] })
+    { title: 'Backwards', start: '2026-12-08T11:00:00Z', end: '2026-12-08T10:00:00Z' }, { title: 'No time' }, null, { title: 'Day off', start: '2026-12-09', end: '2026-12-09' }] })
   const list = eventsFromAnswer('Here you are:\n```json\n' + answer + '\n```', from, to)
   assert.deepEqual(list.map(e => e.title), ['Good', 'Day off'])
   assert.equal(list[0].url, null); assert.equal(list[0].link, null); assert.deepEqual(list[0].names, ['Priya', 'Sam']); assert.equal(list[1].allDay, true)
