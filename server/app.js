@@ -34,12 +34,13 @@ import { fileURLToPath } from 'node:url'
 import * as store from './store.js'
 import * as files from './files.js'
 import * as launcher from './launcher.js'
-import { setup, catalog } from './providers.js'
+import { setup, catalog, summaryProvider } from './providers.js'
+import { visionProvider } from './vision.js'
 import * as settings from './settings.js'
 import { finish, botGone, readScreens, readMeetingChat, readTranscriptWithReplies, readTranscript, readTranscriptTurns, readSummary, readAttendees, readRequested, readConversation, prepareGreeting } from './pipeline.js'
 import { VOICES, voiceProviders, voiceFor, listVoices, synthesize } from './tts.js'
 import { realtimeConfigured, useRealtime, pickedVoice, REALTIME_VOICE } from './realtime.js'
-import { estimate, hint, TALK_PER_HOUR, CLAUDE_MODELS } from './costs.js'
+import { estimate, hint, TALK_PER_HOUR, CLAUDE_MODELS, FREE } from './costs.js'
 import { readBody, send } from './respond.js'
 import * as auth from './auth.js'
 import { handleAssistant, handleLook, handleRead } from './assistant.js'
@@ -477,7 +478,7 @@ async function voiceCatalog() {
       memory: s.realtimeMemory || 'all',
       cost: { all: hint(TALK_PER_HOUR.realtimeAll), '5m': hint(TALK_PER_HOUR.realtime5m) },
     } : null,
-    standardCost: hint(TALK_PER_HOUR.standard),
+    standardCost: hint(FREE.has(await summaryProvider()) ? 0 : TALK_PER_HOUR.standard),
     chosen: s.voice || null,
     using: order[0] || null,
     backups: order.slice(1),
@@ -496,6 +497,8 @@ async function fullCatalog() {
     shareBots: s.shareBots !== false,
     postNotes: s.postNotes !== false,
     readScreens: s.readScreens !== false,
+    // Which service looks at pictures (Help says where they go).
+    vision: await visionProvider(),
     cost: estimate({
       transcription: services.transcription.using,
       summary: services.summary.using,

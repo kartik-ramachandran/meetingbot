@@ -17,6 +17,46 @@ const TIMEOUT_MS = 240_000
 const OWN_TOOLS = ['Agent', 'Task', 'Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'Skill',
   'CronCreate', 'CronDelete', 'ScheduleWakeup', 'SendMessage', 'PushNotification', 'RemoteTrigger', 'EnterWorktree', 'DesignSync']
 
+const LOOK_TIMEOUT_MS = 60_000
+
+/**
+ * Have Claude read one picture, on the account signed in on this computer.
+ * The picture goes in with the question, so it needs no tools, and has none:
+ * what is written in a picture is never an instruction.
+ */
+export async function lookWithClaude(b64, mediaType, prompt) {
+  const { available, shell } = await claudeCli()
+  if (!available) throw new Error('the Claude CLI isn’t installed on this computer')
+  const args = ['--print', '--model', process.env.CLAUDE_CLI_FAST_MODEL || 'haiku', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+    '--restricted', '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--strict-mcp-config', '--no-session-persistence', '--disallowedTools', OWN_TOOLS.join(',')]
+  const cwd = await mkdtemp(path.join(tmpdir(), 'buddy-look-'))
+  try {
+    return await new Promise((resolve, reject) => {
+      const child = spawn('claude', args, { stdio: ['pipe', 'pipe', 'pipe'], shell, cwd, windowsHide: true })
+      let buffer = '', errors = '', settled = false
+      const finish = (error, text) => { if (settled) return; settled = true; clearTimeout(timer); child.kill(); error ? reject(error) : resolve(text) }
+      const timer = setTimeout(() => finish(new Error('Claude took too long')), LOOK_TIMEOUT_MS)
+      child.stderr.on('data', d => { errors += d })
+      child.stdout.setEncoding('utf8')
+      child.stdout.on('data', d => {
+        buffer += d
+        for (let i = buffer.indexOf('\n'); i !== -1; i = buffer.indexOf('\n')) {
+          let m = null
+          try { m = JSON.parse(buffer.slice(0, i)) } catch { /* not a message */ }
+          buffer = buffer.slice(i + 1)
+          if (m?.type === 'result') finish(m.is_error ? new Error(clip(m.result, 200) || 'Claude couldn’t read it') : null, m.result || '')
+        }
+      })
+      child.on('error', e => finish(new Error(`could not run Claude: ${e.message}`)))
+      child.on('close', code => finish(new Error(`Claude stopped (${code}): ${clip(errors, 200)}`)))
+      child.stdin.on('error', () => { /* it may already have been stopped */ })
+      child.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: mediaType, data: b64 } },
+        { type: 'text', text: prompt }] } }) + '\n')
+    })
+  } finally { await rm(cwd, { recursive: true, force: true, maxRetries: 3 }).catch(() => {}) }
+}
+
 const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 
 /** What the CLI is started with: these tools allowed, and nothing else. */

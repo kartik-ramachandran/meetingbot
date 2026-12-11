@@ -46,6 +46,10 @@ export function notesPerHour(provider, { anthropicModel } = {}) {
 //             to the notes model, a few hundred times an hour
 export const TALK_PER_HOUR = { realtimeAll: 3.25, realtime5m: 1.65, standard: 2.4 }
 
+// Answering costs nothing per hour on the person's own Claude account, or on
+// their own computer.
+export const FREE = new Set(['claude-cli', 'ollama'])
+
 // Chrome in the call on Azure Container Apps: about 1 vCPU and 2 GiB.
 export const BOT_COMPUTE_PER_HOUR = 0.2
 
@@ -58,7 +62,7 @@ export function estimate({ transcription, summary, anthropicModel, talk, realtim
   const parts = [
     { label: 'Transcript', perHour: TRANSCRIBE_PER_HOUR[transcription] ?? 0 },
     { label: 'Notes', perHour: notesPerHour(summary, { anthropicModel }) },
-    { label: 'Talking back', perHour: !talk ? 0 : realtime ? (realtimeMemory === '5m' ? TALK_PER_HOUR.realtime5m : TALK_PER_HOUR.realtimeAll) : TALK_PER_HOUR.standard },
+    { label: 'Talking back', perHour: !talk ? 0 : realtime ? (realtimeMemory === '5m' ? TALK_PER_HOUR.realtime5m : TALK_PER_HOUR.realtimeAll) : FREE.has(summary) ? 0 : TALK_PER_HOUR.standard },
     { label: 'Bot in the call (compute)', perHour: BOT_COMPUTE_PER_HOUR },
   ].map(p => ({ ...p, perHour: round(p.perHour) }))
   return {

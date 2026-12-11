@@ -255,6 +255,7 @@ dialog::backdrop, .look::backdrop { background: #06140ecc; backdrop-filter: blur
 .option { border-radius: 22px; padding: 18px 20px; } .option:has(input:checked) { background: #f4ffd9; border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); } .option-title { font-size: 16px; }
 input[type="radio"]:checked::before { background: var(--ink); } input[type="checkbox"]:checked { background: var(--ink); border-color: var(--ink); } input[type="checkbox"]:checked::before { background: var(--lime); }
 .cn-tile:hover { transform: translateY(-6px); box-shadow: var(--lift); background-image: radial-gradient(320px circle at var(--mx, 50%) var(--my, 50%), #d2ff4f4d, transparent 70%); }
+.who-does td:first-child { width: 32%; } .who-does .hint { margin: 2px 0 0; } .stays { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 10px; border-radius: 99px; background: var(--lime); color: var(--ink); font-weight: 600; } .stays .icon { width: 18px; height: 18px; }
 .help-section { font-size: 15.5px; } .help-section .hint { font-size: 14px; } .cost { background: radial-gradient(120% 120% at 0 0, #efffb8, #fff 60%); }
 .signin-card { border-radius: 36px; }
 

@@ -1803,7 +1803,7 @@ function claudeModelChoice(o, n, token, errorBox) {
 /** Realtime (about a second) or standard (a few seconds), and realtime's memory. */
 function talkStyle(v, token, errorBox) {
   if (!v.realtime) {
-    return h('p', { class: 'option-cost' }, `Standard replies (3–8 seconds): ${v.standardCost}. Add a realtime deployment for replies in about a second.`)
+    return h('p', { class: 'option-cost' }, `Answers in 3–8 seconds. ${/^free/i.test(v.standardCost) ? 'Free.' : `${v.standardCost}.`}`)
   }
   const rt = v.realtime
   const radio = (value, checked) => {
@@ -2663,9 +2663,35 @@ function helpSection(id, iconName, title, ...body) {
 const steps = (...items) => h('ol', { class: 'help-steps' }, items.map(i => h('li', {}, i)))
 const bullets = (...items) => h('ul', { class: 'help-list' }, items.filter(Boolean).map(i => h('li', {}, i)))
 
+/**
+ * Help: who does each job and where what it needs goes, from the services
+ * actually in use, so it can't say one thing while Buddy does another.
+ */
+function whoDoesWhat(s, place) {
+  const stays = new Set(['local-whisper', 'kokoro', 'windows', 'ollama'])
+  const names = { 'local-whisper': 'Whisper', 'azure-speech': 'Azure AI Speech', 'azure-openai': 'Azure OpenAI', openai: 'OpenAI',
+    'claude-cli': 'Claude, on your Claude account', anthropic: 'Claude', ollama: 'Ollama', kokoro: 'Kokoro', windows: 'Windows voices' }
+  const to = id => id.startsWith('azure') ? 'Azure' : id === 'openai' ? 'OpenAI' : 'Claude'
+  const row = (job, id, what, backups = []) => h('tr', {},
+    h('td', {}, job),
+    h('td', {}, h('strong', {}, id ? names[id] || id : 'Nothing set up'),
+      backups.length > 0 && h('div', { class: 'hint' }, `If it fails: ${backups.map(b => names[b] || b).join(', then ')}`)),
+    h('td', {}, !id ? '' : stays.has(id) ? h('span', { class: 'stays' }, icon('check'), 'Nothing') : `${what} to ${to(id)}`))
+  const writers = s.summary.fallback ? s.summary.options.filter(o => o.available && o.id !== s.summary.using && (o.id !== 'ollama' || s.summary.ollamaModel)).map(o => o.id) : []
+  const live = s.voice.realtime?.on
+  return h('div', { class: 'help-table-wrap' }, h('table', { class: 'help-table who-does' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'Job'), h('th', {}, 'Done by'), h('th', {}, 'What leaves ', place))),
+    h('tbody', {},
+      row('Turning speech into text', s.transcription.using, 'The audio goes'),
+      row('Writing notes and answering you', s.summary.using, 'The words go', s.summary.using ? writers : []),
+      row('Buddy’s voice', s.voice.using, 'What it says goes', s.voice.backups),
+      live && h('tr', {}, h('td', {}, 'Talking in meetings'), h('td', {}, h('strong', {}, 'Azure OpenAI Realtime')),
+        h('td', {}, 'The meeting’s sound goes to Azure, in meetings where Talk back is on')),
+      row('Looking at screens', s.vision, 'The picture goes'))))
+}
+
 async function renderHelp(token) {
-  let status = null
-  try { status = await api('/api/app/status') } catch { /* shown without */ }
+  const [status, services] = await Promise.all([api('/api/app/status'), api('/api/app/settings')].map(p => p.catch(() => null)))  // shown without
   if (token !== renderToken) return
   const desktop = status?.launcher === 'process'
   const folder = desktop ? '%APPDATA%\\Buddy' : 'the server’s recordings folder'
@@ -2738,14 +2764,14 @@ async function renderHelp(token) {
         h('span', {}, h('strong', {}, 'Ctrl+Alt+B'), ', from anywhere: the robot walks on and listens. Say what you want; it knows when you have finished, or press Ctrl+Alt+B again to send it early.'),
         h('span', {}, h('strong', {}, 'Click the robot'), ' whenever it is on screen, or press ', h('strong', {}, 'Ask again'), ' after an answer.'),
         h('span', {}, h('strong', {}, 'Type to it'), ' in the box at the bottom of its speech bubble, and press Enter. It answers the same way, out loud and in the bubble, and can do everything below.'),
-        h('span', {}, h('strong', {}, '“Hey Buddy”'), ', hands-free: switch on ', h('strong', {}, 'Listen for “Hey Buddy”'), ' from the tray icon, under Robot companion. Only what follows its name is for it. It is off by default: while it is on, the microphone stays open and each sentence it hears goes to the transcription service to check for its name (a few cents an hour). It pauses while Buddy is recording one of your meetings.'),
+        h('span', {}, h('strong', {}, '“Hey Buddy”'), ', hands-free: switch on ', h('strong', {}, 'Listen for “Hey Buddy”'), ' from the tray icon, under Robot companion. Only what follows its name is for it. It is off by default: while it is on, the microphone stays open and each sentence it hears is turned into text to check for its name', services?.transcription.using === 'local-whisper' ? ', on this computer' : ' (a few cents an hour)', '. It pauses while Buddy is recording one of your meetings.'),
       ),
       h('div', { class: 'help-table-wrap' }, h('table', { class: 'help-table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Say'), h('th', {}, 'What it does'))),
         h('tbody', {}, [
           ['“Take a screenshot”', 'Saves the screen you are working on to Pictures\\Buddy and copies it, ready to paste. The robot is never in it.'],
           ['“Record my screen” … “Stop recording”', 'Saves a video (no sound) to Videos\\Buddy and opens the folder. It stops by itself after an hour; Stop screen recording is also in the tray menu.'],
-          ['“What’s this error on my screen?”', 'Looks at your screen and explains. Needs Azure OpenAI, OpenAI or Claude in the setup file.'],
+          ['“What’s this error on my screen?”', 'Looks at your screen and explains.'],
           ['“What did we decide this morning?”', 'Answers from your meetings’ notes. If it isn’t in them, it says so.'],
           ['“Join the meeting I copied at 3pm, notes only”', 'Sends Buddy to the Teams, Meet or Zoom link on your clipboard, now or at that time.'],
           ['“Stop the meeting”', 'Makes Buddy leave the meeting it is in and write the notes.'],
@@ -2799,8 +2825,8 @@ async function renderHelp(token) {
       h('p', {}, 'Settings choose which services do the work. They apply to every meeting from now on.'),
       bullets(
         h('span', {}, h('strong', {}, 'What it costs: '), 'an estimate per meeting-hour, from the choices below. Every (i) explains its option.'),
-        h('span', {}, h('strong', {}, 'Who writes the transcript: '), 'Azure AI Speech is the usual choice. Only services in your setup file can be chosen.'),
-        h('span', {}, h('strong', {}, 'Who writes the notes: '), 'Azure OpenAI, or Claude. If one fails, the others are tried.'),
+        h('span', {}, h('strong', {}, 'Who writes the transcript: '), desktop ? 'Whisper, on this computer, unless you choose another. ' : '', 'Only services that are set up can be chosen.'),
+        h('span', {}, h('strong', {}, 'Who writes the notes: '), 'Claude, or another service that is set up. If one fails, the others are tried.'),
         h('span', {}, h('strong', {}, 'Talking back: '), 'on or off by default, the voice, and how much of the meeting it remembers when it answers.'),
         h('span', {}, h('strong', {}, 'One Buddy per meeting: '), 'sending Buddy to a meeting it’s already in opens that one instead.'),
         h('span', {}, h('strong', {}, 'Connections: '), 'places Buddy can look things up for you: your AI gateway, Zapier or any MCP server. Add its address and key, then ask, by talking to the robot: “what’s our refund policy?” It only looks; it never uses anything that could change or send something. It’s for your own questions until you switch on Use it in meetings, as anyone there can ask and everyone hears the answer. What it finds goes to your AI service.'),
@@ -2816,7 +2842,7 @@ async function renderHelp(token) {
         bullets(
           h('span', {}, h('strong', {}, 'Whisper '), 'writes the transcripts and hears you when you talk to the robot, on this computer. No key, and the audio never leaves the computer. It starts when first needed and stops after ten quiet minutes.'),
           h('span', {}, h('strong', {}, 'Kokoro '), 'is the speaking voice, for the robot and for Buddy in meetings: natural, with 28 voices to choose from in Settings. Also on this computer, and free.'),
-          h('span', {}, 'They are used before any paid service, unless Settings chooses another. Azure AI Speech is still better at telling speakers apart by voice.'),
+          h('span', {}, 'They are used before any paid service, unless Settings chooses another.'),
         ),
       ] : []),
 
@@ -2834,7 +2860,7 @@ async function renderHelp(token) {
         h('tbody', {},
           setupRow('AZURE_REALTIME_ENDPOINT, AZURE_REALTIME_API_KEY, AZURE_REALTIME_DEPLOYMENT', 'Talking back in meetings in about a second, with an Azure OpenAI realtime deployment (in a region that offers it, such as East US 2). Without it, talking back takes 3 seconds or more.', 'gpt-realtime'),
           setupRow('AZURE_SPEECH_KEY, AZURE_SPEECH_REGION', desktop ? 'Azure’s transcripts and voices instead of the built-in ones (choose them in Settings). Better at telling speakers apart; charged per hour.' : 'Gives Buddy a natural voice. Without it, the robotic Windows voice is used.'),
-          setupRow('A model that can read images', 'Reading shared screens and “what’s on my screen?”: Azure OpenAI, OpenAI or Claude (ANTHROPIC_API_KEY). Ollama and Claude Code cannot read images.'),
+          setupRow('A model that can read images', 'Reading shared screens and “what’s on my screen?”: Claude Code, or Claude (ANTHROPIC_API_KEY), OpenAI or Azure OpenAI. Ollama cannot read images.'),
           setupRow('MS_CLIENT_ID, MS_TENANT_ID', 'Microsoft sign-in: people sign in with their work account, can import Teams chats, and the notes are posted in the meeting chat even when the organiser ends the meeting for everyone. Needs an app registration in Entra (see the README).'),
           setupRow('ALLOWED_USERS, ADMIN_EMAILS', 'With sign-in: the only people who may sign in, and who may change Settings (emails, comma-separated).'),
           setupRow('DATA_KEY', 'Encrypts the stored Microsoft sign-in token: 32 random bytes, base64. Never change it once set.'),
@@ -2860,7 +2886,7 @@ async function renderHelp(token) {
         desktop
           ? h('span', {}, 'With the built-in Whisper and Kokoro, that is all of Buddy at no cost beyond the Claude subscription.')
           : h('span', {}, h('strong', {}, 'It cannot turn speech into text: '), 'meetings, and talking to the robot by voice, still need a transcription service. Typing to the robot works with Claude Code alone.'),
-        h('span', {}, h('strong', {}, 'It cannot read images, '), 'and it is slower (about 15 seconds an answer, against about 5 for Azure OpenAI). It uses that person’s own Claude subscription; for a team, a Claude API key is faster and billed to the company.'),
+        h('span', {}, 'It reads shared screens too, and answers in a meeting in 3–8 seconds. It uses that person’s own Claude subscription; for a team, a Claude API key is billed to the company.'),
       ),
 
       h('h3', {}, 'On this computer'),
@@ -2872,19 +2898,22 @@ async function renderHelp(token) {
       h('p', { class: 'hint' }, 'The README in the repository has step-by-step instructions for each service, and a prompt that has an AI agent create the Azure resources for you.')),
 
     helpSection('files', 'folder', 'Where your files are',
-      h('p', {}, 'Everything about a meeting stays on ', desktop ? 'this computer' : 'the server', ', in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\recordings' : folder), ', one folder per meeting', desktop ? trail(' (tray icon → Open recordings folder)') : '', ':'),
+      h('p', {}, 'Each meeting is kept on ', desktop ? 'this computer' : 'the server', ', in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\recordings' : folder), ', with a folder of its own.', desktop ? [' To open it, right-click Buddy’s icon near the clock and choose ', h('strong', {}, 'Open recordings folder'), '.'] : '', ' Inside:'),
       bullets(
         h('span', {}, 'the audio, in 25-second pieces'),
         h('span', {}, h('code', {}, 'transcript.txt'), ', ', h('code', {}, 'summary.md'), ' (the notes), and what was said to Buddy (', h('code', {}, 'conversation.jsonl'), ')'),
-        h('span', {}, 'who was there, and Buddy’s own log'),
+        h('span', {}, 'who was there, pictures of anything shared on screen, and Buddy’s own log'),
       ),
-      h('p', {}, 'Nothing is stored in the cloud. To transcribe and write notes, the audio goes to Azure AI Speech and the transcript to Azure OpenAI (or Claude), under the keys in your setup file. Deleting a meeting in Buddy deletes its folder.')),
+      h('p', {}, 'Deleting a meeting in Buddy deletes its folder.'),
+      services && [h('h3', {}, 'Who does the work'),
+        whoDoesWhat(services, desktop ? 'this computer' : 'the server'),
+        h('p', { class: 'hint' }, 'This is what Buddy is using now. Change it in ', h('a', { href: '#/settings' }, 'Settings'), '.')]),
 
     helpSection('trouble', 'trouble', 'When something goes wrong',
       bullets(
         h('span', {}, h('strong', {}, 'It never shows up in the lobby. '), 'Give it a minute. Check the link is the meeting’s join link, not a chat link, and the passcode if there is one. On the meeting’s page, open ', h('strong', {}, 'Technical details'), ' at the bottom: its log says what it saw.'),
         h('span', {}, h('strong', {}, 'Nobody let it in. '), 'It waits five minutes in the lobby, then gives up. Press ', h('strong', {}, 'Try again'), ' on the meeting’s page.'),
-        h('span', {}, h('strong', {}, '“Transcripts are switched off.” '), 'No transcription key: load the setup file again from the tray icon.'),
+        h('span', {}, h('strong', {}, '“Transcripts are switched off.” '), desktop ? 'Buddy’s built-in speech is missing: install Buddy again.' : 'No transcription service is set up.'),
         h('span', {}, h('strong', {}, 'It doesn’t answer when spoken to. '), 'Check Talk back was on for that meeting, and say its name at the start of the sentence.'),
         desktop && h('span', {}, h('strong', {}, 'The robot doesn’t hear you. '), trail('In Windows Settings → Privacy & security → Microphone, allow desktop apps to use the microphone. If Ctrl+Alt+B does nothing, another app may already use it: use '), h('strong', {}, 'Talk to Buddy'), ' in the tray menu instead.'),
         h('span', {}, h('strong', {}, 'Buddy won’t start. '), 'Quit it from the tray icon and open it again. What it was doing is in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\buddy.log' : 'the server’s log'), '; send that file to whoever looks after Buddy.'),

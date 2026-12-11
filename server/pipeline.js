@@ -13,7 +13,8 @@ import { writeFile, appendFile, rm, mkdir, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { transcribeSegment } from './transcribe.js'
 import { summarise } from './summarise.js'
-import { mentions, namePattern, extractRequests, converse } from './requests.js'
+import { mentions, nearlyNamed, namePattern, extractRequests, converse } from './requests.js'
+import { summaryProvider } from './providers.js'
 import { synthesize } from './tts.js'
 import * as store from './store.js'
 import * as files from './files.js'
@@ -265,8 +266,9 @@ async function handleUtterance(meetingId, audio, heardAt) {
   // sentence), so an exact match cannot be the gate. Anything of a few words
   // goes to the model, which decides whether it was said to the bot.
   if (!mentions(text, botName)) {
-    if (text.split(/\s+/).filter(Boolean).length >= 3) return respond(meetingId, text, heardAt, sttMs)
-    return
+    if (text.split(/\s+/).filter(Boolean).length < 3) return
+    if (await onlyWhenNamed(meetingId, text, botName, heardAt)) return
+    return respond(meetingId, text, heardAt, sttMs)
   }
 
   const after = text.split(namePattern(botName)).pop().trim().split(/\s+/).filter(Boolean).length
@@ -280,6 +282,20 @@ async function handleUtterance(meetingId, audio, heardAt) {
     return
   }
   return respond(meetingId, text, heardAt, sttMs)
+}
+
+const answeredAt = new Map()     // meetingId -> when it last answered someone
+
+/**
+ * Claude on the person's own account takes a few seconds each time, and they
+ * share its limits: asked about every sentence, it would fall behind the
+ * meeting. So it is asked when the name came up, or something like it, or
+ * when this may be a reply to what Buddy just said.
+ */
+async function onlyWhenNamed(meetingId, text, botName, heardAt) {
+  if (await summaryProvider() !== 'claude-cli' || nearlyNamed(text, botName)) return false
+  const keepingUp = Date.now() - heardAt < 8000
+  return !(keepingUp && heardAt - (answeredAt.get(meetingId) ?? -Infinity) < 45_000)
 }
 
 function queueUtteranceWork(meetingId, work) {
@@ -303,6 +319,7 @@ async function respond(meetingId, text, heardAt, sttMs) {
   if (reply) {
     const ttsStart = Date.now()
     await speak(meetingId, text, reply, { timing: { sttMs, llmMs, provider } })
+    answeredAt.set(meetingId, Date.now())
     console.log(`[live]  ${meetingId} answered in ${Date.now() - heardAt}ms after the pause (transcribe ${sttMs}, think ${llmMs}, voice ${Date.now() - ttsStart})`)
   }
 }

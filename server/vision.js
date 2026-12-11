@@ -5,6 +5,10 @@
 // The bot cannot always tell a screen share from someone's camera, so the
 // model does: a camera answers "CAMERA", and that picture is deleted unread.
 
+import * as settings from './settings.js'
+import { claudeCliAvailable } from './providers.js'
+import { lookWithClaude } from './claude.js'
+
 const env = process.env
 
 const PROMPT = `This picture is from a video in an online meeting.
@@ -13,14 +17,15 @@ If it shows a person or people on camera, an avatar, or a blank or nearly empty 
 
 Otherwise it is something being shared: slides, a document, a spreadsheet, a dashboard, a website or an app. Reply in at most four short lines: first what it is (with its title if it has one), then the key text, numbers and points visible on it. Copy figures exactly. Do not describe people, and do not guess at what is not visible.`
 
-/** Which service can read pictures, or null. */
-export function visionProvider() {
+/** Which service reads pictures, or null: the one that writes the notes, if it can see. */
+export async function visionProvider() {
   const azure = env.AZURE_OPENAI_ENDPOINT && env.AZURE_OPENAI_API_KEY && env.AZURE_OPENAI_CHAT_DEPLOYMENT
-  const order = [env.SUMMARY_PROVIDER, 'azure-openai', 'openai', 'anthropic']
+  const order = [settings.get().summary, env.SUMMARY_PROVIDER, 'azure-openai', 'openai', 'anthropic', 'claude-cli']
   for (const p of order) {
     if (p === 'azure-openai' && azure) return p
     if (p === 'openai' && env.OPENAI_API_KEY) return p
     if (p === 'anthropic' && env.ANTHROPIC_API_KEY) return p
+    if (p === 'claude-cli' && await claudeCliAvailable()) return p
   }
   return null
 }
@@ -54,11 +59,13 @@ export async function describeScreen(jpeg) {
  * text }, or null when nothing set up can read pictures.
  */
 export async function lookAt(image, prompt, { maxTokens = 400, mediaType = 'image/jpeg' } = {}) {
-  const provider = visionProvider()
+  const provider = await visionProvider()
   if (!provider) return null
   const b64 = image.toString('base64')
   let text
-  if (provider === 'anthropic') {
+  if (provider === 'claude-cli') {
+    text = await lookWithClaude(b64, mediaType, prompt)
+  } else if (provider === 'anthropic') {
     const { default: Anthropic } = await import('@anthropic-ai/sdk')
     const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY })
     const r = await client.messages.create({

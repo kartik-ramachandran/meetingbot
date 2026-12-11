@@ -35,6 +35,26 @@ export function mentions(text, botName) {
   return namePattern(botName).test(text || '')
 }
 
+/** How many letters apart two words are. */
+function apart(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    row = next
+  }
+  return row[b.length]
+}
+
+/** Something like the bot's name near the start, as it sounds when misheard: "Body, what did we decide?" */
+export function nearlyNamed(text, botName) {
+  if (mentions(text, botName)) return true
+  const names = [words(botName || '').join(''), 'notetaker'].filter(n => n.length > 2)
+  const start = words(text || '').slice(0, 4)
+  const heard = [...start, ...start.slice(1).map((w, i) => start[i] + w)]
+  return names.some(name => heard.some(w => w[0] === name[0] && apart(w, name) <= (name.length > 6 ? 3 : name.length > 3 ? 2 : 1)))
+}
+
 // 'task' is work to do rather than something to write down: see tasks.js.
 const KINDS = new Set(['action', 'decision', 'note', 'task'])
 
