@@ -197,6 +197,8 @@ async function sendMeeting(req, res, port, user) {
 async function joinFromCalendar(user, port, key, { talk } = {}) {
   const { url, joinAt, title } = await pa.toJoin(user, key)
   const { record } = await sendBuddy({ url, joinAt, ...(typeof talk === 'boolean' ? { talk } : {}) }, port, user)
+  // So that the meeting goes by its name, rather than "Microsoft Teams".
+  if (title && !record.title) await store.update(record.id, { title: String(title).slice(0, 140) })
   return { ...record, title, startsAt: joinAt }
 }
 
@@ -368,6 +370,18 @@ async function startHere(req, res, user) {
   await store.update(rec.id, { title, status: 'recording', recordingSince: new Date().toISOString() })
   console.log(`[app]   ${rec.id} — taking notes from this computer`)
   return send(res, 201, { id: rec.id, token: rec.token, title })
+}
+
+const gists = new Map()
+/** The first sentence or two of a meeting's notes, for the list. Not where that means fetching every one. */
+async function gistOf(rec) {
+  if (HOSTED || rec.status !== 'done') return null
+  if (!gists.has(rec.id)) {
+    const notes = await readSummary(rec.id).catch(() => null)
+    const said = /^#+\s*Summary\s*\n+([\s\S]*?)(?=\n#|$)/im.exec(notes || '')?.[1] || ''
+    gists.set(rec.id, said.replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 220) || null)
+  }
+  return gists.get(rec.id)
 }
 
 async function stopMeeting(res, rec) {
@@ -727,7 +741,7 @@ export async function handleApp(req, res, { port }) {
 
   if (pathname === '/api/app/meetings/here' && req.method === 'POST') return startHere(req, res, user)
   if (pathname === '/api/app/meetings') {
-    if (req.method === 'GET') return send(res, 200, (await store.list({ ownerId: user.local ? null : user.id })).map(store.publicView))
+    if (req.method === 'GET') return send(res, 200, await Promise.all((await store.list({ ownerId: user.local ? null : user.id })).map(async rec => ({ ...store.publicView(rec), gist: await gistOf(rec) }))))
     if (req.method === 'POST') return sendMeeting(req, res, port, user)
   }
 

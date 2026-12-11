@@ -535,10 +535,10 @@ function meetingEntry({ talkDefault, removable, onRemove, onChange, onJoinNow })
     h('div', { class: 'entry-top' },
       h('span', { class: 'entry-link' }, icon('link'), url),
       remove),
-    h('div', { class: 'entry-pass' }, icon('lock'), passcode,
-      info('Only needed when the meeting has one: Teams shows “Meeting ID” and “Passcode” in the invite; Zoom asks for a passcode when you join. If the link already contains it (Teams links often end in ?p=…), leave this empty. It is kept on the server just long enough to join, never shown again, and never written to the logs.', 'the passcode')),
     h('div', { class: 'entry-options' },
       h('span', { class: 'entry-when' }, when, at),
+      h('div', { class: 'entry-pass' }, icon('lock'), passcode,
+      info('Only needed when the meeting has one: Teams shows “Meeting ID” and “Passcode” in the invite; Zoom asks for a passcode when you join. If the link already contains it (Teams links often end in ?p=…), leave this empty. It is kept on the server just long enough to join, never shown again, and never written to the logs.', 'the passcode')),
       h('label', { class: 'check entry-talk' }, talk,
         h('span', {}, 'Talk back', info('On: it answers out loud when someone says its name (about $3.90 per meeting-hour with realtime replies). Off: notes only. It listens, transcribes and writes the notes without speaking — best for meetings you won’t be in yourself (about $0.60 per meeting-hour).', 'talking back in this meeting')))))
   if (remove) remove.addEventListener('click', () => { row.remove(); onRemove?.() })
@@ -561,7 +561,7 @@ function meetingEntry({ talkDefault, removable, onRemove, onChange, onJoinNow })
   }
 }
 
-function avatarPicker(name) {
+function avatarPicker(name, changed = () => {}) {
   let selected = 'robot'
   const canvas = h('canvas', { width: 640, height: 360, role: 'img', 'aria-label': 'Selected bot avatar preview' })
   const status = h('span', { class: 'hint', role: 'status' }, 'Robot companion selected')
@@ -581,6 +581,7 @@ function avatarPicker(name) {
   function loadPortrait() {
     current = { style: selected }
     status.textContent = `${choices.find(([value]) => value === selected)[1]} companion selected`
+    changed()
   }
   const field = h('fieldset', { class: 'field avatar-picker' },
     h('legend', {}, 'Choose your companion'),
@@ -616,17 +617,29 @@ function avatarPicker(name) {
     }
     requestAnimationFrame(frame)
   }).catch(() => { status.textContent = 'Preview unavailable. Reload the page to try again.' })
-  return { field, value: () => selected }
+  return { field, value: () => selected, label: () => choices.find(([value]) => value === selected)[1] }
 }
 
 function sendForm() {
   const error = h('div', { class: 'alert bad', role: 'alert' })
   const name = h('input', { id: 'bot-name', type: 'text', name: 'botName', value: 'Buddy', maxlength: 60 })
-  const avatar = avatarPicker(name)
+  const look = h('button', { type: 'button' })
+  const sayLook = () => look.replaceChildren(icon('robot'), `${name.value.trim() || 'Buddy'}, as ${avatar.label()}`)
+  const avatar = avatarPicker(name, () => sayLook())
+  name.addEventListener('input', () => sayLook())
+  sayLook()
+  const dialog = h('dialog', { class: 'look', 'aria-labelledby': 'look-title' }, h('div', { class: 'look-in' },
+    h('div', { class: 'look-top' }, h('h2', { id: 'look-title' }, 'How Buddy shows up'), h('button', { class: 'primary', type: 'button', onclick: () => dialog.close() }, icon('check'), 'Done')),
+    h('div', { class: 'field' }, h('label', { for: 'bot-name' }, 'Name people will see'), name, h('div', { class: 'hint' }, 'A simple name helps it notice when someone speaks to it.')),
+    avatar.field))
+  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close() })
+  // Enter in the name box closes this, rather than sending Buddy.
+  dialog.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === name) { e.preventDefault(); dialog.close() } })
+  look.addEventListener('click', () => dialog.showModal())
   const consent = h('input', { type: 'checkbox', name: 'consent', required: true })
   consent.addEventListener('change', () => consent.closest('label')?.classList.remove('needs-attention'))
-  const button = h('button', { class: 'primary', type: 'submit' }, icon('send'), 'Send Buddy')
-  const add = h('button', { class: 'secondary small', type: 'button' }, icon('plus'), 'Add another meeting')
+  const button = h('button', { class: 'hh-send', type: 'submit' }, icon('send'), 'Send Buddy')
+  const add = h('button', { type: 'button' }, icon('plus'), 'Add another')
   const list = h('div', { class: 'entries' })
   const entries = []
   let talkDefault = true
@@ -634,6 +647,8 @@ function sendForm() {
     const allLater = entries.length && entries.every(e => e.later())
     const verb = allLater ? 'Schedule' : 'Send'
     button.replaceChildren(icon(allLater ? 'scheduled' : 'send'), entries.length > 1 ? `${verb} Buddy to ${entries.length} meetings` : `${verb} Buddy`)
+    // One meeting, now: Join now is all it takes.
+    button.hidden = entries.length === 1 && !allLater
   }
   const addEntry = (removable) => {
     const entry = meetingEntry({ talkDefault, removable, onRemove: () => { entries.splice(entries.indexOf(entry), 1); label() }, onChange: () => label(), onJoinNow: () => form.requestSubmit() })
@@ -643,7 +658,7 @@ function sendForm() {
     return entry
   }
   addEntry(false)
-  const findCall = h('button', { class: 'secondary small', type: 'button' }, icon('call'), 'Check for calls in progress')
+  const findCall = h('button', { type: 'button' }, icon('call'), 'Check for calls in progress')
   findCall.addEventListener('click', () => checkForCalls(findCall))
   add.addEventListener('click', () => { if (entries.length < 10) addEntry(true).url.focus() })
   // Talking back is on for new rows when Settings has it on.
@@ -652,25 +667,13 @@ function sendForm() {
     for (const entry of entries) entry.row.querySelector('.entry-talk input').checked = talkDefault
   }).catch(() => {})
 
-  const form = h('form', { class: 'card launch-card', id: 'send-meeting', novalidate: true },
-    h('div', { class: 'section-kicker' }, icon('send'), 'LET’S GET YOU SET UP'),
-    h('h2', {}, 'Give your meeting a plus-one.'),
-    h('p', { class: 'muted form-intro' }, 'Drop in a link. Your companion takes it from here.'),
-    h('div', { class: 'field' },
-      h('label', {}, 'Meeting links'),
-      list,
-      h('div', { class: 'hint', id: 'url-hint' }, 'Google Meet, Microsoft Teams or Zoom: paste the link, or for Teams and Zoom the meeting ID and passcode from the invite.'),
-      h('div', { class: 'row add-row' }, add, canSeeCalls && findCall)),
-    h('div', { class: 'field' },
-      h('label', { for: 'bot-name' }, 'Name people will see'),
-      name,
-      h('div', { class: 'hint' }, 'A simple name helps your companion recognise when someone speaks to it.')),
-    avatar.field,
+  const form = h('form', { class: 'launch-card', id: 'send-meeting', novalidate: true },
+    list,
+    h('div', { class: 'visually-hidden', id: 'url-hint' }, 'Google Meet, Microsoft Teams or Zoom: paste the link, or for Teams and Zoom the meeting ID and passcode from the invite.'),
+    h('div', { class: 'hh-extras' }, add, canSeeCalls && findCall, look),
     h('label', { class: 'check' }, consent,
       h('span', {}, h('strong', {}, 'Everyone in these meetings knows they will be recorded'))),
-    error,
-    h('div', { class: 'row' }, button),
-  )
+    error, button, dialog)
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault()
@@ -717,157 +720,158 @@ function sendForm() {
   return form
 }
 
+let homeFind = ''               // what is being looked for among the meetings
+let homeShow = 'all'
+
 function meetingRow(m) {
-  const p = PLATFORMS[m.platform] || { name: 'Meeting', short: '?' }
-  let host = ''
-  try { host = new URL(m.url).host } catch { /* shown without */ }
-  return h('li', {},
-    h('a', { class: 'item', href: `#/meetings/${m.id}` },
-      h('span', { class: `plat ${m.platform}`, 'aria-hidden': 'true' }, icon(p.icon || 'meetings')),
-      h('span', { class: 'item-main' },
-        h('span', { class: 'item-title' }, `${nameOf(m)} · ${when(m.createdAt)}`),
-        h('span', { class: 'item-sub' }, m.platform === 'here' ? ' From this computer' : m.status === 'scheduled' ? ` Joins ${when(m.joinAt)} · ${host}` : ` ${host}${m.talk === false ? ' · notes only' : ''}`)),
-      pill(m)))
+  const p = PLATFORMS[m.platform] || { name: 'Meeting', icon: 'meetings' }
+  const live = ['starting', 'joining', 'recording'].includes(m.status)
+  const took = m.recordingSince && m.endedAt ? duration(m.recordingSince, m.endedAt) : m.status === 'recording' ? `${duration(m.recordingSince)} so far` : null
+  const at = m.status === 'scheduled' ? `Joins ${when(m.joinAt)}` : new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  return h('li', {}, h('a', { class: `mt${live ? ' live' : ''}${['failed', 'cancelled'].includes(m.status) ? ' off' : ''}`, href: `#/meetings/${m.id}` },
+    h('span', { class: `mt-sign ${m.platform}`, 'aria-hidden': 'true' }, icon(p.icon)),
+    h('span', { class: 'mt-main' },
+      h('span', { class: 'mt-title' }, nameOf(m)),
+      m.gist && h('span', { class: 'mt-gist' }, m.gist),
+      h('span', { class: 'mt-sub' }, [at, took, m.platform === 'here' ? 'From this computer' : m.title ? p.name : null].filter(Boolean).join(' · '))),
+    pill(m), icon('next', 'mt-go')))
+}
+
+/** Under which heading a meeting goes. */
+function meetingDay(m) {
+  if (['starting', 'joining', 'recording', 'summarising'].includes(m.status)) return 'On now'
+  if (m.status === 'scheduled') return 'Coming up'
+  const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()), then = new Date(m.createdAt)
+  const gap = Math.round((day(new Date()) - day(then)) / 86_400_000)
+  return gap <= 0 ? 'Today' : gap === 1 ? 'Yesterday' : gap < 7 ? then.toLocaleDateString([], { weekday: 'long' }) : then.toLocaleDateString([], { month: 'long', year: 'numeric' })
+}
+
+const SHOW = {
+  all: ['All', () => true], live: ['On now', m => ACTIVE.has(m.status)], notes: ['With notes', m => m.status === 'done'],
+  off: ['Didn’t work', m => ['failed', 'cancelled'].includes(m.status)],
+}
+
+/** Every meeting, newest first, by day. */
+function meetingsCard(meetings) {
+  const body = h('div', { class: 'ms-body' })
+  const draw = () => {
+    const find = homeFind.trim().toLowerCase()
+    const list = meetings.filter(SHOW[homeShow][1]).filter(m => !find || `${nameOf(m)} ${m.gist || ''} ${PLATFORMS[m.platform]?.name || ''}`.toLowerCase().includes(find))
+    for (const b of chips.children) b.setAttribute('aria-pressed', String(b.dataset.show === homeShow))
+    const days = new Map()
+    for (const m of list) { const d = meetingDay(m); days.set(d, [...(days.get(d) || []), m]) }
+    const order = d => ({ 'On now': 0, 'Coming up': 1 })[d] ?? 2
+    const soonest = ms => [...ms].sort((a, b) => Date.parse(a.joinAt) - Date.parse(b.joinAt))
+    body.replaceChildren(...(list.length
+      ? [...days].sort((a, b) => order(a[0]) - order(b[0])).map(([d, ms]) => h('section', { class: 'ms-day' }, h('h3', {}, d), h('ul', {}, (d === 'Coming up' ? soonest(ms) : ms).map(meetingRow))))
+      : [h('div', { class: 'ag-none' }, icon(meetings.length ? 'searchCall' : 'notes'), h('p', {}, meetings.length ? 'Nothing like that.' : 'Your meetings and notes will collect here.'))]))
+  }
+  const chips = h('div', { class: 'cal-seg', role: 'group', 'aria-label': 'Show' }, Object.entries(SHOW).map(([id, [label]]) => h('button', { type: 'button', 'data-show': id, onclick: () => { homeShow = id; draw() } }, label)))
+  const search = h('input', { type: 'search', id: 'home-search', placeholder: 'Search meetings', 'aria-label': 'Search your meetings', value: homeFind })
+  search.addEventListener('input', () => { homeFind = search.value; draw() })
+  draw()
+  return h('section', { class: 'card ms', 'aria-labelledby': 'mine' },
+    h('div', { class: 'ms-top' }, h('h2', { id: 'mine' }, 'Meetings', meetings.length > 0 && h('span', { class: 'day-load' }, meetings.length)),
+      meetings.length > 0 && h('div', { class: 'ms-tools' }, h('span', { class: 'search' }, icon('searchCall'), search), chips)), body)
 }
 
 async function renderHome(token) {
   let meetings
-  try { meetings = await api('/api/app/meetings') } catch (e) { meetings = null }
+  try { meetings = await api('/api/app/meetings') } catch { meetings = null }
   if (token !== renderToken) return
-
-  const listCard = h('section', { class: 'card meetings-card', 'aria-labelledby': 'mine' },
-    h('div', { class: 'section-kicker' }, icon('meetings'), 'YOUR WORKSPACE'),
-    h('div', { class: 'list-heading' }, h('h2', { id: 'mine' }, 'Meetings, remembered.'),
-      meetings && h('span', { class: 'meeting-count', 'aria-label': `${meetings.length} meetings` }, meetings.length)))
-  if (!meetings) listCard.append(h('p', { class: 'alert bad' }, 'Couldn’t load your meetings. Is the server running?'))
-  else if (!meetings.length) listCard.append(h('div', { class: 'empty' },
-    h('div', { class: 'empty-art', 'aria-hidden': 'true' }, icon('notes')),
-    h('h3', {}, 'Good conversations start here.'),
-    h('p', {}, 'Your meetings and notes will collect here. Send Buddy to your first meeting to get started.')))
-  else listCard.append(h('ul', { class: 'list', tabindex: '0', 'aria-label': 'Your meetings' }, meetings.map(meetingRow)))
-
-  // Keep whatever the user was typing if this is only a refresh of the list.
-  const existingForm = view.querySelector('form')
-  if (existingForm) {
-    const scrollTop = view.querySelector('.meetings-card .list')?.scrollTop || 0
-    const listHadFocus = document.activeElement === view.querySelector('.meetings-card .list')
-    view.querySelector('section.card')?.replaceWith(listCard)
-    const list = listCard.querySelector('.list')
-    if (list) {
-      list.scrollTop = scrollTop
-      if (listHadFocus) list.focus({ preventScroll: true })
-    }
-  }
-  else view.replaceChildren(homeHero(), h('div', { class: 'home-grid' }, sendForm(), listCard))
-
+  const list = meetings ? meetingsCard(meetings) : h('section', { class: 'card ms' }, h('p', { class: 'alert bad' }, 'Couldn’t load your meetings. Is the server running?'))
+  // Keep whatever is being typed if this is only a refresh of the list.
+  const old = view.querySelector('.ms')
+  if (old) {
+    const was = document.activeElement?.id === 'home-search' ? document.activeElement.selectionStart : null
+    old.replaceWith(list)
+    if (was !== null) { const s = list.querySelector('#home-search'); s?.focus({ preventScroll: true }); s?.setSelectionRange(was, was) }
+  } else view.replaceChildren(homeHero(sendForm()), list)
   if (meetings?.some(m => ACTIVE.has(m.status))) schedule(() => renderHome(token), 5000)
 }
 
-function homeHero() {
-  return h('section', { class: 'home-hero', 'aria-labelledby': 'welcome-title' },
-    h('div', { class: 'hero-copy' },
-      h('span', { class: 'eyebrow' }, h('span', { class: 'eyebrow-dot' }), 'A LITTLE HELP. A LOT MORE PRESENCE.'),
-      h('h1', { id: 'welcome-title' }, 'Be present.', h('br'), h('span', {}, 'We’ll take notes.')),
-      h('p', {}, 'For the ideas worth remembering. An AI companion that joins your meetings and turns the conversation into clear notes.'),
-      h('div', { class: 'platform-strip' }, h('span', {}, 'AT HOME ON'),
-        ...Object.values(PLATFORMS).filter(p => p.icon !== 'call').map(p => h('span', { class: 'platform-label' }, icon(p.icon), p.short)))),
-    h('div', { class: 'companion-scene', 'aria-hidden': 'true' },
-      h('div', { class: 'scene-grid' }), h('div', { class: 'orbit orbit-one' }), h('div', { class: 'orbit orbit-two' }),
-      h('span', { class: 'scene-label' }, 'YOUR AI COMPANION'),
+function homeHero(form) {
+  return h('section', { class: 'hh', 'aria-labelledby': 'welcome-title' },
+    h('div', { class: 'hh-main' },
+      h('h1', { id: 'welcome-title' }, 'Be present. ', h('span', {}, 'We’ll take notes.')),
+      h('p', { class: 'hh-sub' }, 'Paste a Teams, Meet or Zoom link, and Buddy joins and writes it up.'),
+      form),
+    h('div', { class: 'hh-bot', 'aria-hidden': 'true' },
+      h('div', { class: 'orbit orbit-one' }), h('div', { class: 'orbit orbit-two' }),
       h('div', { class: 'companion-head' }, h('div', { class: 'companion-face' },
         h('span', { class: 'eye eye-left' }), h('span', { class: 'eye eye-right' }), h('span', { class: 'smile' }))),
-      h('div', { class: 'scene-chip chip-notes' }, icon('notes'), 'Ideas, captured.'),
-      h('div', { class: 'scene-chip chip-presence' }, icon('robot'), 'Space to just listen.'),
-      h('div', { class: 'scene-caption' }, h('span', { class: 'sound-bars' }, ...Array.from({ length: 9 }, () => h('i'))), 'A calmer kind of meeting.')))
+      h('div', { class: 'scene-caption' }, h('span', { class: 'sound-bars' }, ...Array.from({ length: 9 }, () => h('i'))))))
 }
 
 // ---------------------------------------------------------------------------
 // One meeting
 
 let selectedTab = 'notes'
+let turnSearch = ''             // what is being looked for in the transcript
+let meetingShown = null         // the meeting as last drawn, so nothing is redrawn for nothing
 
-function statusCard(m) {
-  const here = m.platform === 'here'
-  const s = here && m.status === 'recording' ? { ...STATUS.recording, guide: 'Buddy is taking notes from this computer. What’s said appears below every half a minute or so.' } : statusOf(m)
-  const card = h('section', { class: 'card', 'aria-live': 'polite' })
-
-  card.append(h('div', { class: 'status-line' }, h('h2', {}, icon(m.status in STATUS ? m.status : 'info'), s.label)))
-
-  if (s.step >= 0 && !here) {
-    card.append(h('ol', { class: 'steps', 'aria-label': 'Progress' },
-      STEPS.map((label, i) => {
-        const cls = i < s.step ? 'done' : i === s.step ? 'now' : ''
-        // "Let in" is what it is waiting for, not what has happened.
-        const shown = m.status === 'joining' && i === s.step ? 'Waiting to be let in' : label
-        return h('li', { class: cls, 'aria-current': i === s.step ? 'step' : null }, shown)
-      })))
+/** The panel at the top of a meeting: what it was, how it is going, and what can be done. */
+function meetingHead(m) {
+  const here = m.platform === 'here', live = ['starting', 'joining', 'recording'].includes(m.status)
+  const s = here && m.status === 'recording' ? { ...STATUS.recording, label: 'Taking notes', guide: 'From this computer. What’s said appears below every half a minute or so.' } : statusOf(m)
+  const act = (cls, sign, label, work) => { const b = h('button', { class: cls, type: 'button' }, icon(sign), label); b.addEventListener('click', () => work(b)); return b }
+  const post = async (what, b, busy) => {
+    b.disabled = true
+    if (busy) b.replaceChildren(busy)
+    try { return await api(`/api/app/meetings/${m.id}/${what}`, { method: 'POST', body: '{}' }) } catch (e) { toast(e.message); b.disabled = false }
   }
-
-  if (s.guide) card.append(h('p', { class: 'guide' }, s.guide))
-  if (m.status === 'scheduled') {
-    card.append(h('p', { class: 'when-line' }, icon('scheduled'), h('strong', {}, `Joins ${when(m.joinAt)}`),
-      m.talk ? ' · talks back when spoken to' : ' · notes only'))
-    const cancel = h('button', { class: 'danger', type: 'button' }, icon('remove'), 'Cancel')
-    cancel.addEventListener('click', async () => {
-      if (!confirm('Cancel Buddy for this meeting? It won’t join.')) return
-      cancel.disabled = true
-      try { await api(`/api/app/meetings/${m.id}/stop`, { method: 'POST' }) } catch (e) { alert(e.message) }
-      route()
-    })
-    card.append(h('div', { class: 'row' }, cancel))
-  }
-  if (m.status === 'recording') {
-    card.append(h('p', { class: 'muted' }, `Recording for ${duration(m.recordingSince)}.`))
-    if (!here) card.append(h('p', { class: 'tip' },
-      icon('tip'), h('strong', {}, ' Tip: '),
-      m.talk
-        ? `talk to it by name: “${m.botName}, what did we decide about…?” or “${m.botName}, action item for Sam: …”. It answers out loud and adds notes here.`
-        : `anyone in the meeting can say “${m.botName}, note that…” or “${m.botName}, action item for Sam: …” and it will be added to the notes.`))
-  }
-  if (m.status === 'done' && m.recordingSince) {
-    card.append(h('p', { class: 'muted' }, `Recorded ${duration(m.recordingSince, m.endedAt)}.`))
-  }
-  if (m.note) card.append(h('p', { class: 'alert warn' }, m.note))
-
-  if (m.status === 'failed') {
-    card.append(h('div', { class: 'alert bad' }, m.error || 'Buddy stopped without saying why.'))
-    // Let down at the door: that already says why.
-    if (!m.notLetIn && !here) card.append(h('p', {}, 'Common reasons:'),
-      h('ul', {},
-        h('li', {}, 'Nobody let it in from the lobby within about 5 minutes.'),
-        h('li', {}, 'The meeting doesn’t allow guests, or needs a passcode.'),
-        h('li', {}, 'The meeting link was for a meeting that had ended or not started.')))
-  }
-
-  const actions = h('div', { class: 'row' })
-  if (['starting', 'joining', 'recording'].includes(m.status)) {
-    const stop = h('button', { class: 'danger', type: 'button' }, icon('stop'), m.stopRequested ? (here ? 'Stopping…' : 'Leaving…') : here ? 'Stop and write the notes' : 'Stop and leave meeting')
-    if (m.stopRequested) stop.disabled = true
-    stop.addEventListener('click', async () => {
+  const actions = []
+  if (live) {
+    const stop = act('mh-stop', 'stop', m.stopRequested ? (here ? 'Stopping…' : 'Leaving…') : here ? 'Stop and write the notes' : 'Stop and leave', async b => {
       if (!here && !confirm('Make Buddy leave the meeting now? It will write notes from what it has recorded so far.')) return
-      stop.disabled = true
-      stop.textContent = here ? 'Stopping…' : 'Leaving…'
-      try { await api(`/api/app/meetings/${m.id}/stop`, { method: 'POST' }) } catch (e) { alert(e.message) }
+      await post('stop', b, here ? 'Stopping…' : 'Leaving…')
       route()
     })
-    actions.append(stop)
+    if (m.stopRequested) stop.disabled = true
+    actions.push(stop)
   }
-  if (!here && (m.status === 'failed' || m.status === 'cancelled')) {
-    const again = h('button', { class: 'primary', type: 'button' }, icon('retry'), 'Try again')
-    again.addEventListener('click', async () => {
-      again.disabled = true
-      try {
-        // The server re-sends it: this page only has the link with its passcode masked.
-        const rec = await api(`/api/app/meetings/${m.id}/retry`, {
-          method: 'POST', body: JSON.stringify({}),
-        })
-        location.hash = `#/meetings/${rec.id}`
-      } catch (e) { alert(e.message); again.disabled = false }
-    })
-    actions.append(again)
-  }
-  if (actions.childElementCount) card.append(actions)
-  return card
+  if (m.status === 'scheduled') actions.push(act('mh-quiet', 'remove', 'Cancel', async b => {
+    if (confirm('Cancel Buddy for this meeting? It won’t join.')) { await post('stop', b); route() }
+  }))
+  // The server re-sends it: this page only has the link with its passcode masked.
+  if (!here && (m.status === 'failed' || m.status === 'cancelled')) actions.push(act('mh-main', 'retry', 'Try again', async b => {
+    const rec = await post('retry', b)
+    if (rec) location.hash = `#/meetings/${rec.id}`
+  }))
+  if (m.summary) actions.push(
+    act('mh-main', 'copy', 'Copy notes', async () => { try { await navigator.clipboard.writeText(m.summary); toast('Notes copied') } catch { toast('Couldn’t copy — select the text instead') } }),
+    act('mh-quiet', 'download', 'Download', () => download(`meeting-notes-${m.id}.md`, m.summary)))
+
+  const place = PLATFORMS[m.platform] || { name: 'Meeting', icon: 'meetings' }
+  const took = m.recordingSince && (m.status === 'recording' ? `Recording for ${duration(m.recordingSince)}` : m.endedAt ? duration(m.recordingSince, m.endedAt) : null)
+  const people = m.attendees || []
+  return h('section', { class: `mh ${s.tone}${live ? ' live' : ''}`, 'aria-live': 'polite' },
+    h('div', { class: 'mh-top' },
+      h('p', { class: 'mh-status' }, live ? h('span', { class: 'next-dot', 'aria-hidden': 'true' }) : icon(m.status in STATUS ? m.status : 'info'), s.label),
+      h('h1', {}, nameOf(m)),
+      h('p', { class: 'mh-meta' }, h('span', {}, icon(place.icon), place.name), h('span', {}, icon('calendar'), m.status === 'scheduled' ? `Joins ${when(m.joinAt)}` : when(m.createdAt)), took && h('span', {}, icon('clock'), took)),
+      people.length > 0 && h('p', { class: 'mh-people' }, faces({ names: people, people: people.length }, 6), h('span', {}, `${people.slice(0, 3).join(', ')}${people.length > 3 ? ` and ${people.length - 3} more` : ''}`))),
+    actions.length > 0 && h('div', { class: 'mh-acts' }, actions),
+    s.step >= 0 && s.step < 4 && !here && h('ol', { class: 'mh-steps', 'aria-label': 'Progress' }, STEPS.map((label, i) =>
+      // "Let in" is what it is waiting for, not what has happened.
+      h('li', { class: i < s.step ? 'done' : i === s.step ? 'now' : null, 'aria-current': i === s.step ? 'step' : null }, m.status === 'joining' && i === s.step ? 'Waiting to be let in' : label))),
+    s.guide && h('p', { class: 'mh-guide' }, s.guide),
+    m.status === 'recording' && !here && h('p', { class: 'mh-guide' }, icon('tip'), m.talk
+      ? `Say “${m.botName}, what did we decide about…?” and it answers out loud.`
+      : `Anyone can say “${m.botName}, note that…” and it goes in the notes.`))
+}
+
+/** Anything about it that went wrong, or is worth knowing. */
+function meetingTrouble(m) {
+  return [
+    m.note && h('p', { class: 'alert warn' }, m.note),
+    m.status === 'failed' && h('div', { class: 'alert bad' }, m.error || 'Buddy stopped without saying why.',
+      // Let down at the door: that already says why.
+      !m.notLetIn && m.platform !== 'here' && h('ul', {},
+        h('li', {}, 'Did anyone let it in from the lobby? It waits about 5 minutes.'),
+        h('li', {}, 'Does the meeting allow guests, or need a passcode?'),
+        h('li', {}, 'Was the link for a meeting that had ended, or not started?'))),
+  ].filter(Boolean)
 }
 
 const KIND_LABEL = { action: 'Action', decision: 'Decision', note: 'Note' }
@@ -875,8 +879,8 @@ const KIND_LABEL = { action: 'Action', decision: 'Decision', note: 'Note' }
 /** What people asked Buddy to record by name, as it happened. */
 function requestedList(m) {
   if (!m.requested?.length) return null
-  return h('section', { class: 'requested', 'aria-labelledby': 'requested-h' },
-    h('h2', { id: 'requested-h' }, icon('note'), 'Asked to note during the meeting'),
+  return h('section', { class: 'nt requested', 'aria-labelledby': 'requested-h' },
+    h('h2', { id: 'requested-h' }, h('span', { class: 'nt-sign' }, icon('note')), 'Asked to note during the meeting'),
     h('ul', { class: 'req-list' }, m.requested.map(r => h('li', {},
       h('span', { class: `kind ${r.kind}` }, icon({ action: 'action', decision: 'decision' }[r.kind] || 'note'), KIND_LABEL[r.kind] || 'Note'),
       h('span', { class: 'req-main' },
@@ -886,36 +890,109 @@ function requestedList(m) {
         r.quote && h('span', { class: 'req-quote' }, `“${r.quote}”`))))))
 }
 
+/** A line of the notes, with its bold and italics. */
+function noteLine(text) {
+  const p = markdown(text).firstElementChild
+  return p?.tagName === 'P' ? [...p.childNodes] : [text]
+}
+
+/** The notes' markdown, section by section: [{ title, items, rows, body }]. */
+function noteSections(text) {
+  const out = []
+  let now = null
+  const open = title => out.push(now = { title, items: [], rows: [], body: [] })
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim(), head = /^#{1,6}\s+(.*)$/.exec(line)
+    if (head) { open(head[1].replace(/\*/g, '').trim()); continue }
+    if (!now) { if (!line) continue; open('') }
+    now.body.push(raw)
+    const item = /^(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line)
+    if (/^\|.*\|$/.test(line)) { if (!/^[\s|:-]+$/.test(line)) now.rows.push(line.slice(1, -1).split('|').map(c => c.trim())) }
+    else if (item) now.items.push(item[1])
+    else if (line && now.items.length && /^\s/.test(raw)) now.items[now.items.length - 1] += ` ${line}`
+  }
+  return out.filter(s => s.body.some(l => l.trim()))
+}
+
+/** An action, as { owner, what, due }: from "**Sam**: do it — due Friday". */
+function actionOf(text) {
+  const m = /^\*\*(.+?)\*\*\s*:?\s*(.*)$/.exec(text)
+  let owner = m ? m[1].replace(/:$/, '') : null, what = m ? m[2] : text
+  const due = /\s+[—–-]\s+(?:due:?\s+)?([^—–]*(?:date given|today|tomorrow|week|month|day|\d)[^—–]*)$/i.exec(what)
+  if (due) what = what.slice(0, due.index)
+  if (owner && /not stated|unassigned|unknown/i.test(owner)) owner = null
+  return { owner, what: what.trim(), due: due && !/no date/i.test(due[1]) ? due[1].replace(/\.$/, '').trim() : null }
+}
+
+/** The actions in a section, from its bullets or its table. */
+function actionsIn(s) {
+  if (s.items.length) return s.items.map(actionOf)
+  const [head = [], ...rows] = s.rows, col = re => head.findIndex(c => re.test(c))
+  const what = Math.max(0, col(/action|task|what/i)), owner = col(/owner|who/i), due = col(/due|when|date/i)
+  return rows.map(r => ({ what: r[what] || '', owner: r[owner] || null, due: r[due] || null })).filter(a => a.what)
+}
+
+/** Things to do, to tick off. The ticks are kept on this computer. */
+function actionList(m, acts, count) {
+  const key = `done:${m.id}`
+  const done = new Set((() => { try { return JSON.parse(localStorage.getItem(key) || '[]') } catch { return [] } })())
+  const tally = () => { const n = acts.filter(a => done.has(a.what)).length; count.textContent = n ? `${n} of ${acts.length} done` : `${acts.length}` }
+  tally()
+  return h('ul', { class: 'nt-acts' }, acts.map(a => {
+    const tick = h('input', { type: 'checkbox', checked: done.has(a.what), 'aria-label': `Done: ${a.what}` })
+    const li = h('li', { class: done.has(a.what) ? 'ticked' : null },
+      h('label', {}, tick, h('span', { class: 'nt-what' }, noteLine(a.what))),
+      (a.owner || a.due) && h('span', { class: 'nt-who' }, a.owner && h('span', { class: 'nt-owner' }, faces({ names: [a.owner] }), a.owner), a.due && h('span', { class: 'nt-due' }, icon('calendar'), a.due)))
+    tick.addEventListener('change', () => {
+      done[tick.checked ? 'add' : 'delete'](a.what)
+      li.classList.toggle('ticked', tick.checked)
+      tally()
+      try { localStorage.setItem(key, JSON.stringify([...done])) } catch { /* private window */ }
+    })
+    return li
+  }))
+}
+
 function notesPanel(m) {
   const requested = requestedList(m)
-  const body = (() => {
-    if (m.summary) {
-      const copy = h('button', { class: 'secondary small', type: 'button' }, icon('copy'), 'Copy notes')
-      copy.addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(m.summary); toast('Notes copied') }
-        catch { toast('Couldn’t copy — select the text instead') }
-      })
-      const save = h('button', { class: 'secondary small', type: 'button' }, icon('download'), 'Download')
-      save.addEventListener('click', () => download(`meeting-notes-${m.id}.md`, m.summary))
-      // Whether the notes reached the meeting's chat, and if not, why.
-      const posted = m.notesPosted === true
-        ? h('p', { class: 'hint' }, icon('chats'), m.notesPostedBy === 'graph' ? ' Posted in the meeting chat after the meeting.' : ' Posted in the meeting chat.')
-        : m.notesPostError
-          ? h('p', { class: 'hint' }, icon('chats'), ` Not posted in the meeting chat: ${m.notesPostError}. Copy them from here to share.`)
-          : null
-      return h('div', {}, posted, markdown(m.summary), h('div', { class: 'row' }, copy, save))
-    }
-    if (ACTIVE.has(m.status)) {
-      return h('p', { class: 'empty' }, requested
-        ? 'The full notes will appear here after the meeting ends.'
-        : 'The notes will appear here after the meeting ends.')
-    }
-    if (m.summaryError) return h('p', { class: 'alert warn' }, 'The notes couldn’t be written, but the full transcript is available.')
-    if (!m.transcript) return h('p', { class: 'empty' }, 'Nothing was transcribed, so there are no notes for this meeting.')
-    return h('p', { class: 'empty' }, 'Summaries are switched off. The full transcript is available.')
-  })()
-  // Once the summary exists it already contains these, marked "(requested)".
-  return h('div', {}, !m.summary && requested, body, window.desktopCompanion && noteReminder(m))
+  const reminder = window.desktopCompanion && (m.summary || ACTIVE.has(m.status)) && noteReminder(m)
+  if (!m.summary) {
+    const none = (sign, title, why) => h('div', { class: 'nt nt-none' }, icon(sign), h('h3', {}, title), h('p', {}, why))
+    const writing = m.status === 'summarising'
+    return h('div', { class: 'nts' }, requested,
+      ACTIVE.has(m.status) ? none(writing ? 'sparkle' : 'notes', writing ? 'Writing your notes' : 'Your notes will be here', writing ? 'This takes a minute or two.' : 'They’re written when the meeting ends.')
+        : m.summaryError ? h('p', { class: 'alert warn' }, 'The notes couldn’t be written, but the full transcript is available.')
+          : !m.transcript ? none('notes', 'No notes for this one', 'Nothing was transcribed.')
+            : none('notes', 'Notes are switched off', 'The full transcript is available.'), reminder)
+  }
+  const card = (cls, sign, title, ...inside) => h('section', { class: `nt ${cls}` }, h('h2', {}, h('span', { class: 'nt-sign' }, icon(sign)), title), ...inside)
+  const list = s => (s.items.length ? h('ul', { class: 'nt-list' }, s.items.map(t => h('li', {}, noteLine(t)))) : markdown(s.body.join('\n')))
+  const main = [], side = []
+  for (const s of noteSections(m.summary)) {
+    if (/^summary/i.test(s.title) || !s.title) main.push(card('nt-sum', 'sparkle', s.title || 'Notes', markdown(s.body.join('\n'))))
+    else if (/^(attendees|participants)/i.test(s.title)) continue           // they are at the top
+    else if (/^action/i.test(s.title)) {
+      const acts = actionsIn(s)
+      if (!acts.length) { side.push(card('nt-act', 'action', s.title, markdown(s.body.join('\n')))); continue }
+      const count = h('span', { class: 'nt-count' }), c = card('nt-act', 'action', s.title, actionList(m, acts, count))
+      c.querySelector('h2').append(count)
+      side.push(c)
+    } else if (/^decision/i.test(s.title)) side.push(card('nt-dec', 'decision', s.title, list(s)))
+    else if (/question/i.test(s.title)) side.push(card('nt-q', 'help', s.title, list(s)))
+    else if (/^topic/i.test(s.title) && s.items.length) {
+      main.push(card('nt-top', 'conversation', s.title, h('div', { class: 'nt-topics' }, s.items.map(t => {
+        const b = /^\*\*(.+?)\*\*\s*:?\s*(.*)$/.exec(t)
+        return h('div', {}, b && h('h3', {}, b[1].replace(/:$/, '')), h('p', {}, noteLine(b ? b[2] : t)))
+      }))))
+    } else main.push(card('nt-more', /shown/i.test(s.title) ? 'screen' : 'notes', s.title, list(s)))
+  }
+  // Whether the notes reached the meeting's chat, and if not, why.
+  const posted = m.notesPosted === true
+    ? h('p', { class: 'hint' }, icon('chats'), m.notesPostedBy === 'graph' ? ' Posted in the meeting chat after the meeting.' : ' Posted in the meeting chat.')
+    : m.notesPostError ? h('p', { class: 'hint' }, icon('chats'), ` Not posted in the meeting chat: ${m.notesPostError}. Copy them from here to share.`) : null
+  if (reminder) (side.length ? side : main).push(reminder)
+  return h('div', { class: 'nts' }, posted,
+    h('div', { class: `nt-grid${side.length && main.length ? '' : ' one'}` }, main.length > 0 && h('div', {}, main), side.length > 0 && h('div', {}, side)))
 }
 
 function noteReminder(m) {
@@ -925,7 +1002,7 @@ function noteReminder(m) {
   const message = h('input', { type: 'text', maxlength: '240', placeholder: 'What would you like to remember?', 'aria-label': 'Reminder message' })
   const save = h('button', { type: 'submit', class: 'secondary small' }, icon('remind'), 'Remind me')
   const feedback = h('p', { class: 'hint', role: 'status' }, 'Your desktop robot will bring these notes back at the time you choose.')
-  const form = h('form', { class: 'desktop-note-reminder' }, h('h3', {}, 'A little nudge for later'),
+  const form = h('form', { class: 'nt nt-nudge' }, h('h2', {}, h('span', { class: 'nt-sign' }, icon('remind')), 'A nudge for later'),
     message, h('div', { class: 'row' }, time, save), feedback)
   form.addEventListener('submit', async event => {
     event.preventDefault()
@@ -941,57 +1018,97 @@ function noteReminder(m) {
   return form
 }
 
-function transcriptPanel(m) {
-  if (!m.transcript) {
-    return h('p', { class: 'empty' }, ACTIVE.has(m.status)
-      ? 'Nothing yet. The transcript starts about half a minute after Buddy is let in.'
-      : 'There is no transcript for this meeting.')
-  }
-  const save = h('button', { class: 'secondary small', type: 'button' }, icon('download'), 'Download transcript')
-  save.addEventListener('click', () => download(`meeting-transcript-${m.id}.txt`, m.transcript))
-  const pre = h('pre', { class: 'transcript', tabindex: '0' }, m.transcript)
-  if (m.transcriptTurns?.length) {
-    const labels = { 'meeting-ui': 'Name matched from the meeting', 'voice-match': 'Name inferred from this voice in the same audio clip',
-      overlap: 'Overlapping speech', 'speaker-change': 'Speaker changed during this passage', 'conflicting-evidence': 'Conflicting speaker information', unknown: 'Speaker could not be identified',
-      'only-person': 'The only other person in the meeting', notetaker: 'Buddy’s reply' }
-    const turns = h('ol', { class: 'transcript transcript-turns', tabindex: '0', 'aria-label': 'Transcript by speaker' },
-      m.transcriptTurns.map(turn => {
-        const seconds = Number.isFinite(turn.startMs) ? Math.floor(turn.startMs / 1000) : null
-        const time = seconds == null ? '—' : [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':')
-        return h('li', { class: `transcript-turn${turn.attribution === 'notetaker' ? ' bot-turn' : ''}` },
-          h('div', { class: 'turn-heading' }, h('span', { class: 'turn-time' }, time),
-            h('strong', {}, turn.speaker || 'Unknown speaker'),
-            h('span', { class: 'turn-source' }, labels[turn.attribution] || labels.unknown)),
-          h('p', {}, turn.text))
-      }))
-    const json = h('button', { class: 'secondary small', type: 'button' }, icon('download'), 'Download speaker data')
-    json.addEventListener('click', () => download(`meeting-speakers-${m.id}.json`, JSON.stringify(m.transcriptTurns, null, 2)))
-    return h('div', {}, h('p', { class: 'hint' }, 'Times are relative to the recording. Names are inferred from meeting activity and voice matching; uncertain passages remain unnamed.'),
-      turns, h('div', { class: 'row' }, save, json),
-      h('details', { class: 'transcript-raw' }, h('summary', {}, 'Full text, including bot replies'), h('pre', { class: 'log' }, m.transcript)))
-  }
-  return h('div', {}, pre, h('div', { class: 'row' }, save))
+const HOW_NAMED = {
+  'meeting-ui': 'Name matched from the meeting', 'voice-match': 'Name inferred from this voice in the same audio clip', overlap: 'More than one person talking',
+  'speaker-change': 'Speaker changed during this passage', 'conflicting-evidence': 'Conflicting speaker information', unknown: 'Speaker could not be identified',
+  'only-person': 'The only other person in the meeting', notetaker: 'Buddy’s reply',
 }
 
+/** What was said, as a conversation. */
+function transcriptPanel(m) {
+  if (!m.transcript) {
+    const why = !ACTIVE.has(m.status) ? 'There is no transcript for this meeting.' : m.platform === 'here' ? 'What’s said appears here every half a minute or so.' : 'It starts about half a minute after Buddy is let in.'
+    return h('div', { class: 'nt nt-none' }, icon('transcript'), h('h3', {}, ACTIVE.has(m.status) ? 'Nothing yet' : 'No transcript'), h('p', {}, why))
+  }
+  const button = (label, work) => { const b = h('button', { class: 'secondary small', type: 'button' }, icon('download'), label); b.addEventListener('click', work); return b }
+  const saves = [button('Transcript', () => download(`meeting-transcript-${m.id}.txt`, m.transcript))]
+  if (!m.transcriptTurns?.length) return h('div', { class: 'nt' }, h('div', { class: 'tr-bar' }, saves), h('pre', { class: 'transcript', tabindex: '0' }, m.transcript))
+  saves.push(button('Speaker data', () => download(`meeting-speakers-${m.id}.json`, JSON.stringify(m.transcriptTurns, null, 2))))
+
+  // One thing after another from the same person is one turn.
+  const groups = []
+  for (const t of m.transcriptTurns) {
+    const who = t.speaker || null, bot = t.attribution === 'notetaker', last = groups.at(-1)
+    if (last && who && last.who === who && last.bot === bot && !(t.startMs - last.endMs > 60_000)) { last.said.push(t); last.endMs = t.endMs }
+    else groups.push({ who, bot, how: t.attribution, startMs: t.startMs, endMs: t.endMs, said: [t] })
+  }
+  const clockAt = ms => {
+    if (!Number.isFinite(ms)) return ''
+    const s = Math.floor(ms / 1000), two = n => String(n).padStart(2, '0'), hrs = Math.floor(s / 3600), mins = Math.floor(s / 60) % 60
+    return hrs ? `${hrs}:${two(mins)}:${two(s % 60)}` : `${mins}:${two(s % 60)}`
+  }
+  const marked = (text, find) => {
+    if (!find) return [text]
+    const out = [], low = text.toLowerCase()
+    for (let at = 0; ;) {
+      const i = low.indexOf(find, at)
+      if (i < 0) { out.push(text.slice(at)); return out }
+      out.push(text.slice(at, i), h('mark', {}, text.slice(i, i + find.length)))
+      at = i + find.length
+    }
+  }
+  const face = g => h('span', { class: 'face', 'aria-hidden': 'true' }, g.bot ? icon('robot') : g.who ? g.who.replace(/@.*/, '').split(/\s+/).slice(0, 2).map(w => [...w][0]?.toUpperCase() || '').join('') : '?')
+  const turns = h('ol', { class: 'transcript tr-turns', tabindex: '0', 'aria-label': 'Transcript by speaker' })
+  const found = h('span', { class: 'hint', role: 'status' })
+  const draw = () => {
+    const find = turnSearch.trim().toLowerCase()
+    const show = find ? groups.filter(g => g.said.some(t => t.text.toLowerCase().includes(find)) || g.who?.toLowerCase().includes(find)) : groups
+    found.textContent = find ? `${show.length} found` : ''
+    turns.replaceChildren(...show.map(g => h('li', { class: `tr-turn hue-${hueOf(g.who || '?')}${g.bot ? ' bot' : g.who === 'You' ? ' mine' : ''}${g.who ? '' : ' unsure'}` }, face(g),
+      h('div', { class: 'tr-main' },
+        h('div', { class: 'tr-who', title: HOW_NAMED[g.how] || HOW_NAMED.unknown }, h('strong', {}, g.who || (g.how === 'overlap' ? 'Several people' : 'Someone')), h('span', { class: 'tr-at' }, clockAt(g.startMs))),
+        h('div', { class: 'tr-said' }, g.said.map(t => h('p', {}, marked(t.text, find))))))))
+  }
+  const search = h('input', { type: 'search', id: 'turn-search', placeholder: 'Search what was said', 'aria-label': 'Search the transcript', value: turnSearch })
+  search.addEventListener('input', () => { turnSearch = search.value; draw() })
+  draw()
+  return h('div', { class: 'nt tr' },
+    h('div', { class: 'tr-bar' }, h('span', { class: 'search' }, icon('searchCall'), search), found, h('span', { class: 'tr-saves' }, saves)), turns,
+    h('p', { class: 'hint' }, 'Names are worked out from the meeting and people’s voices. Point at one to see how; anything unsure is left unnamed.'),
+    h('details', { class: 'transcript-raw' }, h('summary', {}, 'Full text, including bot replies'), h('pre', { class: 'log' }, m.transcript)))
+}
+
+/** Who was there, and how much of the talking each did. */
 function peoplePanel(m) {
-  if (!m.attendees?.length) return h('p', { class: 'empty' }, 'No attendees seen yet.')
-  return h('div', {},
-    h('p', { class: 'muted' }, 'Everyone Buddy saw in the meeting.'),
-    h('ul', { class: 'people' }, m.attendees.map(name => h('li', {}, name))))
+  const spoke = new Map()
+  for (const t of m.transcriptTurns || []) {
+    if (t.speaker && t.attribution !== 'notetaker' && Number.isFinite(t.endMs - t.startMs)) spoke.set(t.speaker, (spoke.get(t.speaker) || 0) + Math.max(0, t.endMs - t.startMs))
+  }
+  const names = [...new Set([...spoke.keys(), ...(m.attendees || [])])].sort((a, b) => (spoke.get(b) || 0) - (spoke.get(a) || 0))
+  if (!names.length) return h('div', { class: 'nt nt-none' }, icon('people'), h('h3', {}, 'Nobody seen yet'), h('p', {}, 'People show up here once Buddy is in the meeting.'))
+  const all = [...spoke.values()].reduce((a, b) => a + b, 0), most = Math.max(1, ...spoke.values())
+  return h('div', { class: 'nt' }, h('h2', {}, h('span', { class: 'nt-sign' }, icon('people')), all ? 'Who talked' : 'Who was there', h('span', { class: 'nt-count' }, names.length)),
+    h('ul', { class: 'pp' }, names.map(n => {
+      const ms = spoke.get(n) || 0, bar = h('i', {})
+      bar.style.width = `${(100 * ms) / most}%`
+      return h('li', { title: ms ? `${n}: about ${Math.max(1, Math.round(ms / 60_000))} min` : n }, faces({ names: [n] }), h('span', { class: 'pp-name' }, n),
+        all > 0 && h('span', { class: 'pp-bar', 'aria-hidden': 'true' }, bar), all > 0 && h('span', { class: 'pp-share' }, ms ? `${Math.max(1, Math.round((100 * ms) / all))}%` : '—'))
+    })))
 }
 
 /** What people said to the bot and what it said back. */
 function conversationPanel(m) {
   if (!m.conversation?.length) {
-    return h('p', { class: 'empty' }, ACTIVE.has(m.status)
-      ? `Nothing yet. Say “${m.botName}, …” in the meeting and it will answer out loud.`
-      : 'Nobody spoke to Buddy in this meeting.')
+    return h('div', { class: 'nt nt-none' }, icon('conversation'), h('h3', {}, ACTIVE.has(m.status) ? 'Nothing yet' : 'Nobody spoke to Buddy'),
+      h('p', {}, ACTIVE.has(m.status) ? `Say “${m.botName}, …” in the meeting and it will answer out loud.` : 'Not in this meeting, anyway.'))
   }
-  return h('ol', { class: 'convo' }, m.conversation.map(c => h('li', {},
-    h('div', { class: 'heard' }, h('span', { class: 'who' }, icon('people'), 'Heard'), h('span', {}, `“${c.heard}”`)),
-    h('div', { class: 'said' }, h('span', { class: 'who' }, icon('robot'), m.botName), h('span', {}, c.reply)),
-    h('div', { class: 'req-meta' }, [when(c.at), c.voice && `voice: ${c.voice.replace(':', ' · ')}`].filter(Boolean).join(' · ')),
-    c.error && h('div', { class: 'option-warn' }, c.error))))
+  const turn = (cls, sign, who, at, text) => h('li', { class: `tr-turn ${cls}` }, h('span', { class: 'face' }, icon(sign)),
+    h('div', { class: 'tr-main' }, h('div', { class: 'tr-who' }, h('strong', {}, who), h('span', { class: 'tr-at' }, at)), h('div', { class: 'tr-said' }, h('p', {}, text))))
+  return h('div', { class: 'nt' }, h('ol', { class: 'transcript tr-turns' }, m.conversation.flatMap(c => [
+    turn('mine', 'people', 'Heard', when(c.at), c.heard),
+    c.reply && turn('bot', 'robot', m.botName, c.voice ? `voice: ${c.voice.replace(':', ' · ')}` : '', c.reply),
+    c.error && h('li', { class: 'option-warn' }, c.error),
+  ])))
 }
 
 const chatCount = m => (m.meetingChat?.length || 0) + (m.chat?.messages?.length || 0)
@@ -999,7 +1116,7 @@ const clock = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', min
 
 /** What was shown on screen: each picture Buddy took, and what it showed. */
 function screenPanel(m) {
-  return h('div', { class: 'screen-panel' },
+  return h('div', { class: 'nt screen-panel' },
     h('p', { class: 'muted' }, 'Pictures of what was shared on screen, taken each time it changed, and what they showed. The notes use them too.'),
     h('ol', { class: 'screen-list' }, m.screens.map(s => h('li', {},
       h('a', { href: `/api/app/meetings/${m.id}/screens/${s.file}`, target: '_blank', rel: 'noopener', class: 'screen-shot', 'aria-label': `Open the picture from ${clock(s.at)}` },
@@ -1019,7 +1136,7 @@ function meetingChatList(m) {
 
 /** The meeting's chat: what Buddy read in it, and importing a Teams chat (as the signed-in user). */
 function chatPanel(m) {
-  const box = h('div', { class: 'chat-panel' }, meetingChatList(m))
+  const box = h('div', { class: 'nt chat-panel' }, meetingChatList(m))
   const error = h('div', { class: 'alert bad', role: 'alert' })
 
   if (m.chat) {
@@ -1095,17 +1212,16 @@ function allowChatLink(m) {
 
 function contentCard(m) {
   const tabs = [
-    ['notes', 'Notes', notesPanel],
-    ['transcript', 'Transcript', transcriptPanel],
-    ['people', `People${m.attendees?.length ? ` (${m.attendees.length})` : ''}`, peoplePanel],
-    ...(m.talk || m.conversation?.length
-      ? [['conversation', `Conversation${m.conversation?.length ? ` (${m.conversation.length})` : ''}`, conversationPanel]]
-      : []),
-    ['chats', `Chat${chatCount(m) ? ` (${chatCount(m)})` : ''}`, chatPanel],
-    ...(m.screens?.length ? [['screen', `Screen (${m.screens.length})`, screenPanel]] : []),
+    ['notes', 'Notes', notesPanel, 'notes'],
+    ['transcript', 'Transcript', transcriptPanel, 'transcript'],
+    ['people', 'People', peoplePanel, 'people', m.attendees?.length],
+    ...(m.talk || m.conversation?.length ? [['conversation', 'With Buddy', conversationPanel, 'conversation', m.conversation?.length]] : []),
+    ...(m.platform === 'here' ? [] : [['chats', 'Chat', chatPanel, 'chats', chatCount(m)]]),
+    ...(m.screens?.length ? [['screen', 'Screen', screenPanel, 'screen', m.screens.length]] : []),
   ]
-  const panel = h('div', { role: 'tabpanel', id: 'panel', tabindex: '0' })
-  const bar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Meeting content' })
+  if (!tabs.some(t => t[0] === selectedTab)) selectedTab = 'notes'
+  const panel = h('div', { class: 'meet-panel', role: 'tabpanel', id: 'panel', tabindex: '0' })
+  const bar = h('div', { class: 'meet-tabs', role: 'tablist', 'aria-label': 'Meeting content' })
 
   const select = (key, focus) => {
     selectedTab = key
@@ -1120,8 +1236,8 @@ function contentCard(m) {
     panel.setAttribute('aria-labelledby', `tab-${key}`)
   }
 
-  for (const [key, label] of tabs) {
-    const btn = h('button', { role: 'tab', type: 'button', id: `tab-${key}`, 'aria-controls': 'panel' }, icon(key === 'notes' ? 'notes' : key), label)
+  for (const [key, label, , sign, count] of tabs) {
+    const btn = h('button', { role: 'tab', type: 'button', id: `tab-${key}`, 'aria-controls': 'panel' }, icon(sign), label, count > 0 && h('em', {}, count))
     btn.dataset.key = key
     btn.addEventListener('click', () => select(key))
     btn.addEventListener('keydown', (e) => {
@@ -1132,7 +1248,7 @@ function contentCard(m) {
     bar.append(btn)
   }
   select(selectedTab)
-  return h('section', { class: 'card' }, bar, panel)
+  return h('div', {}, bar, panel)
 }
 
 function detailsCard(m) {
@@ -1157,6 +1273,7 @@ function detailsCard(m) {
   })
 
   const card = h('section', { class: 'card' }, details)
+  if (m.platform === 'here') details.querySelector('dl').replaceChildren(h('dt', {}, 'Reference'), h('dd', {}, m.id), h('dt', {}, 'Audio received'), h('dd', {}, `${m.segments || 0} segments`))
   if (!ACTIVE.has(m.status)) {
     const del = h('button', { class: 'danger small', type: 'button' }, icon('trash'), 'Delete this meeting')
     del.addEventListener('click', async () => {
@@ -1184,9 +1301,18 @@ async function renderMeeting(id, token, first) {
   }
   if (token !== renderToken) return
 
-  const p = PLATFORMS[m.platform] || { name: 'Meeting' }
-  // Leave an open details panel and the scroll position alone on refresh.
-  const openDetails = view.querySelector('details')?.open
+  // Nothing new, or something is open or being typed in: leave the page be.
+  const now = JSON.stringify(m)
+  const again = () => schedule(() => renderMeeting(id, token, false), 4000)
+  if (!first && (now === meetingShown || picking() || view.contains(document.activeElement) && document.activeElement.matches('input[type="text"], input[type="url"]'))) { if (ACTIVE.has(m.status)) again(); return }
+  meetingShown = now
+  if (first) turnSearch = ''
+  // Everyone in it gets a colour of their own.
+  calHues = new Map([...new Set([...(m.transcriptTurns || []).map(t => t.speaker), ...(m.attendees || [])].filter(Boolean))].map((name, i) => [name, (i + 1) % CAL_HUES]))
+
+  // Leave an open details panel, the search and the scroll position alone on refresh.
+  const openDetails = view.querySelector('.meet-foot details')?.open
+  const searching = document.activeElement?.id === 'turn-search' ? document.activeElement.selectionStart : null
   const scroll = view.querySelector('.transcript')?.scrollTop
   const pinnedToBottom = (() => {
     const t = view.querySelector('.transcript')
@@ -1197,15 +1323,15 @@ async function renderMeeting(id, token, first) {
   const hasContent = m.segments > 0 || m.transcript || m.summary || ACTIVE.has(m.status)
   view.replaceChildren(...[
     h('a', { class: 'back', href: '#/' }, icon('back'), 'All meetings'),
-    h('h1', { class: 'meeting-title' }, h('span', { class: `plat ${m.platform}` }, icon(p.icon || 'meetings')), nameOf(m)),
-    h('p', { class: 'muted' }, when(m.createdAt), m.platform === 'here' ? ' · from this computer' : ''),
-    statusCard(m),
+    meetingHead(m),
+    ...meetingTrouble(m),
     hasContent && contentCard(m),
-    detailsCard(m),
+    h('div', { class: 'meet-foot' }, detailsCard(m)),
   ].filter(Boolean))
-  if (openDetails) view.querySelector('details').open = true
+  if (openDetails) view.querySelector('.meet-foot details').open = true
   const t = view.querySelector('.transcript')
   if (t) t.scrollTop = pinnedToBottom && m.status === 'recording' ? t.scrollHeight : (scroll ?? 0)
+  if (searching !== null) { const q = view.querySelector('#turn-search'); q?.focus({ preventScroll: true }); q?.setSelectionRange(searching, searching) }
   if (first) document.title = `${nameOf(m)} · Buddy`
 
   if (ACTIVE.has(m.status)) schedule(() => renderMeeting(id, token, false), 4000)
@@ -2515,7 +2641,7 @@ async function route() {
   const onHeartbeat = location.hash === '#/heartbeat'
   const onDay = location.hash === '#/day'
   for (const link of document.querySelectorAll('.top nav a')) {
-    const here = onSettings ? link.hash === '#/settings' : onHelp ? link.hash === '#/help' : onHeartbeat ? link.hash === '#/heartbeat' : onDay ? link.hash === '#/day' : link.hash === '#/' && !m
+    const here = onSettings ? link.hash === '#/settings' : onHelp ? link.hash === '#/help' : onHeartbeat ? link.hash === '#/heartbeat' : onDay ? link.hash === '#/day' : link.hash === '#/'
     if (here) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
@@ -2547,5 +2673,5 @@ async function route() {
   view.focus({ preventScroll: true })
 }
 
-window.addEventListener('hashchange', () => { selectedTab = 'notes'; route() })
+window.addEventListener('hashchange', () => { selectedTab = 'notes'; meetingShown = null; route() })
 route()
