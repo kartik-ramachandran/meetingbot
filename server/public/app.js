@@ -350,7 +350,30 @@ function whenPicker({ value, label, hidden }) {
 }
 
 /** A dropdown or month is open, so don't redraw the page under it. */
-const picking = () => { try { return Boolean(document.querySelector('select:open, .month:popover-open')) } catch { return false } }
+const picking = () => { try { return Boolean(document.querySelector('select:open, .month:popover-open, .cal-pop:popover-open')) } catch { return false } }
+
+const sideTab = new Map()      // which tab was last open, on each page that has them
+
+/** A page in tabs down the side (along the top when narrow): [id, label, icon, ...what's in it]. */
+function sideTabs(page, label, tabs) {
+  const list = h('div', { class: 'side-tabs', role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': label })
+  const panels = tabs.map(([id, , , ...body]) => h('div', { role: 'tabpanel', id: `${page}-${id}`, 'aria-labelledby': `${page}-tab-${id}`, hidden: true }, ...body))
+  const pick = (n, focus) => {
+    sideTab.set(page, tabs[n][0])
+    panels.forEach((p, i) => { p.hidden = i !== n })
+    ;[...list.children].forEach((b, i) => { b.setAttribute('aria-selected', String(i === n)); b.tabIndex = i === n ? 0 : -1 })
+    if (focus) list.children[n].focus()
+  }
+  tabs.forEach(([id, name, sign], i) => list.append(h('button', { type: 'button', role: 'tab', id: `${page}-tab-${id}`, 'aria-controls': `${page}-${id}`,
+    onclick: e => { pick(i); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); if (list.getBoundingClientRect().top < 0) view.scrollIntoView() },
+    onkeydown: e => {
+      const to = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key]
+      if (to !== undefined) { e.preventDefault(); pick((to + tabs.length) % tabs.length, true) }
+    } }, icon(sign), name)))
+  pick(Math.max(0, tabs.findIndex(t => t[0] === sideTab.get(page))))
+  requestAnimationFrame(() => { const on = list.querySelector('[aria-selected="true"]'); if (on) list.scrollLeft = on.offsetLeft - list.offsetLeft - 20 })
+  return h('div', { class: 'side' }, list, h('div', { class: 'side-panels' }, panels))
+}
 
 let meetingRowCount = 0
 /**
@@ -1181,15 +1204,17 @@ function drawSettings(s, token) {
     h('h1', {}, 'Settings'),
     h('p', { class: 'muted' }, 'Choose which services turn the meeting into a transcript and notes. Changes apply straight away, including to a meeting that’s being recorded.'),
     errorBox,
-    costCard(s, token, errorBox),
-    afterMeetingCard(s, token, errorBox),
-    h('section', { class: 'card' }, transcripts),
-    h('section', { class: 'card' }, notes,
+    sideTabs('set', 'Settings', [
+      ['meetings', 'In meetings', 'meetings', afterMeetingCard(s, token, errorBox)],
+      ['transcript', 'Transcript', 'waveform', h('section', { class: 'card' }, transcripts)],
+      ['notes', 'Notes', 'notes', h('section', { class: 'card' }, notes,
       h('label', { class: 'check' }, fallback,
         h('span', {}, 'If this service fails, try the others that are set up',
           info('If the chosen service is down or its login has expired when a meeting ends, the notes are written by the next service that is set up instead of not at all. No extra cost unless the first one fails.', 'the backup setting'),
-          h('div', { class: 'hint' }, 'So a meeting still gets notes if, say, a login has expired.')))),
-    voiceSection(s.voice, token, errorBox),
+          h('div', { class: 'hint' }, 'So a meeting still gets notes if, say, a login has expired.'))))],
+      ['voice', 'Talking back', 'voice', voiceSection(s.voice, token, errorBox)],
+      ['cost', 'What it costs', 'cost', costCard(s, token, errorBox)],
+    ]),
     h('p', { class: 'muted keys-note' }, icon('lock'), 'Keys and passwords for these services are kept on the server, not here. To set up another service, ask whoever runs this app.'),
   )
 }
@@ -1309,7 +1334,7 @@ function costCard(s, token, errorBox) {
 
   return h('section', { class: 'card cost' },
     h('h2', {}, icon('cost'), 'What it costs',
-      info('Worked out from the choices on this page, at list prices. Per meeting-hour means Buddy in one meeting for one hour. The monthly figure multiplies that by the hours of calls you enter, over 22 working days, divided by the people sharing Buddy in each meeting. Hosting this app adds a flat amount for the whole organisation, not per person.', 'the cost estimate')),
+      info('Worked out from the choices in Settings, at list prices. Per meeting-hour means Buddy in one meeting for one hour. The monthly figure multiplies that by the hours of calls you enter, over 22 working days, divided by the people sharing Buddy in each meeting. Hosting this app adds a flat amount for the whole organisation, not per person.', 'the cost estimate')),
     h('table', { class: 'cost-table' },
       h('tbody', {},
         c.parts.map(p => h('tr', {}, h('td', {}, p.label), h('td', { class: 'num' }, p.perHour ? `$${p.perHour.toFixed(2)}` : 'free'))),
@@ -1430,55 +1455,266 @@ function lanes(events) {
   return out
 }
 
-/** The week as a calendar, with where Buddy would move things drawn in. */
-function weekCalendar(day) {
-  const HOUR = 46, minutes = iso => { const d = new Date(iso); return d.getHours() * 60 + d.getMinutes() }
+const CAL_HUES = 6
+let calView = (() => { try { return localStorage.getItem('calView') } catch { return null } })()
+let calDay = null               // the day looked at in the Day view, as a date string
+let calTimer = null
+
+const clockOf = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const spanOf = (a, b) => `${clockOf(a)} – ${clockOf(b)}`
+const minsOf = d => d.getHours() * 60 + d.getMinutes()
+const sameDate = (iso, date) => new Date(iso).toDateString() === new Date(date).toDateString()
+const lasts = m => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`)
+const longOf = e => Math.round((Date.parse(e.end) - Date.parse(e.start)) / 60_000)
+/** Something to turn up to: not all day, not marked free, not declined. */
+const turnsUp = e => !e.allDay && e.busy !== false && e.reply !== 'declined'
+const isOver = e => Date.parse(e.end) <= Date.now()
+const isOn = e => Date.parse(e.start) <= Date.now() && !isOver(e)
+
+let calHues = new Map()         // the week's meetings, each with its colour
+
+/** A colour for a name: the same one each time, so a weekly meeting is easy to spot. */
+function hueOf(text) {
+  if (calHues.has(text)) return calHues.get(text)
+  let n = 7
+  for (const ch of String(text).toLowerCase()) n = (n * 31 + ch.codePointAt(0)) >>> 0
+  return n % CAL_HUES
+}
+
+/** Spread the colours over the week's meetings, rather than leave it to chance. */
+function pickHues(day) {
+  const used = Array(CAL_HUES).fill(0)
+  calHues = new Map()
+  for (const title of [...new Set(day.days.flatMap(d => d.events.map(e => e.title)))].sort()) {
+    let hue = hueOf(title)
+    while (used[hue] > Math.min(...used)) hue = (hue + 1) % CAL_HUES
+    used[hue]++; calHues.set(title, hue)
+  }
+}
+
+/** Who is in it, as overlapping initials. */
+function faces(e, most = 4) {
+  if (!e.names.length) return null
+  const initials = name => name.replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean).slice(0, 2).map(w => [...w][0].toUpperCase()).join('') || '?'
+  const shown = e.names.slice(0, most), more = Math.max(e.people || 0, e.names.length) - shown.length
+  return h('span', { class: 'faces', 'aria-hidden': 'true' }, shown.map(n => h('span', { class: `face hue-${hueOf(n)}` }, initials(n))), more > 0 && h('span', { class: 'face more' }, `+${more}`))
+}
+const withWhom = (e, most = 3) => (e.names.length ? `with ${e.names.slice(0, most).join(', ')}${Math.max(e.people || 0, e.names.length) > most ? ` and ${Math.max(e.people || 0, e.names.length) - most} more` : ''}` : '')
+const whereOf = e => (e.where && !/^https?:/.test(e.where) ? e.where : '')
+
+function sendButton(e, send, cls) {
+  if (!e.canJoin || isOver(e)) return null
+  const button = h('button', { class: cls, type: 'button' }, icon('robot'), 'Send Buddy')
+  button.addEventListener('click', () => send(e, button))
+  return button
+}
+
+/** The calendar: what is next, then the week, or one day of it. */
+function calendarCard(day, { send }) {
+  pickHues(day)
+  const card = h('section', { class: 'card cal', 'aria-label': 'Your calendar' })
+  const pop = h('div', { class: 'cal-pop', popover: 'auto', role: 'dialog' })
+  const body = h('div', { class: 'cal-body' })
+  const total = day.days.reduce((n, d) => n + d.meetings, 0)
+  const last = day.days[day.days.length - 1]
+  const short = (iso, month) => new Date(iso).toLocaleDateString([], month ? { day: 'numeric', month: 'long' } : { day: 'numeric' })
+  const oneMonth = new Date(day.days[0].date).getMonth() === new Date(last.date).getMonth()
+
+  const look = (view, date) => {
+    if (view) { calView = view; try { localStorage.setItem('calView', view) } catch { /* private window */ } }
+    if (date) calDay = date
+    const now = calView || (window.innerWidth < 720 ? 'day' : 'week')
+    for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.view === now))
+    body.replaceChildren(now === 'day' ? dayAgenda(day, { look, send }) : weekGrid(day, { look, show }))
+  }
+  const seg = h('div', { class: 'cal-seg', role: 'group', 'aria-label': 'Show' },
+    [['week', 'Week', 'week'], ['day', 'Day', 'calendar']].map(([id, label, sign]) => h('button', { type: 'button', 'data-view': id, onclick: () => look(id) }, icon(sign), label)))
+
+  /** What a meeting is about, beside it. */
+  const show = (e, from) => {
+    const close = h('button', { class: 'cal-close', type: 'button', 'aria-label': 'Close', onclick: () => pop.hidePopover() }, icon('remove'))
+    const row = (sign, ...what) => h('p', { class: 'cal-row' }, icon(sign), h('span', {}, ...what))
+    pop.className = `cal-pop hue-${hueOf(e.title)}`
+    pop.setAttribute('aria-label', e.title)
+    pop.replaceChildren(...[
+      h('div', { class: 'cal-pop-top' }, h('strong', {}, e.title), close),
+      h('div', { class: 'cal-pills' },
+        e.idea && h('span', { class: 'pill ok' }, icon('sparkle'), e.idea === 'move' ? 'Could move here' : 'Could keep free'),
+        isOn(e) && !e.idea && !e.allDay && h('span', { class: 'pill ok' }, 'On now'),
+        e.clash && h('span', { class: 'pill bad' }, icon('clash'), 'Clash'),
+        (e.reply === 'waiting' || e.reply === 'tentative') && h('span', { class: 'pill wait' }, icon('help'), e.reply === 'waiting' ? 'Not answered' : 'Maybe'),
+        e.reply === 'declined' && h('span', { class: 'pill' }, 'Declined')),
+      row('clock', new Date(e.start).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }), h('br'), e.allDay ? 'All day' : `${spanOf(e.start, e.end)} · ${lasts(longOf(e))}`),
+      e.names.length > 0 && row('people', faces(e, 5), h('br'), withWhom(e, 4).replace(/^with /, '')),
+      whereOf(e) && row('connect', whereOf(e)),
+      e.recurring && row('refresh', 'Repeats'),
+      h('div', { class: 'cal-acts' }, sendButton(e, send, 'primary small'),
+        /^https:\/\//.test(e.url || '') && h('a', { class: 'btn secondary small', href: e.url, target: '_blank', rel: 'noopener' }, icon('openOut'), 'Open in calendar')),
+    ].filter(Boolean))
+    try { pop.hidePopover() } catch { /* not open */ }
+    try { pop.showPopover({ source: from }) } catch { /* an old browser: the details are in its tooltip */ }
+  }
+
+  let next = upNext(day, send)
+  card.append(next.el, h('div', { class: 'cal-bar' },
+    h('h2', {}, `${short(day.days[0].date, !oneMonth)} – ${short(last.date, true)}`, h('span', { class: 'day-load' }, total ? `${total} meeting${total === 1 ? '' : 's'}` : 'Nothing on')), seg), body, pop)
+  look()
+
+  // The clock moves on: the countdown, the line across today, and what is next.
+  clearInterval(calTimer)
+  calTimer = setInterval(() => {
+    if (!card.isConnected) return clearInterval(calTimer)
+    const fresh = upNext(day, send)
+    if (fresh.key === next.key) { const said = fresh.el.querySelector('.next-when').textContent, at = next.el.querySelector('.next-when'); if (at.textContent !== said) at.textContent = said; next.el.querySelector('.ribbon')?.replaceWith(fresh.el.querySelector('.ribbon') || '') }
+    else { next.el.replaceWith(fresh.el); next = fresh }
+    for (const line of body.querySelectorAll('.cal-now')) line.style.top = `${(minsOf(new Date()) - Number(line.dataset.from)) * Number(line.dataset.px)}px`
+    for (const chip of body.querySelectorAll('.cal-now-chip')) chip.textContent = clockOf(new Date())
+  }, 20_000)
+  return card
+}
+
+/** The dark panel at the top: the meeting on now or next, and how today looks. */
+function upNext(day, send) {
+  const now = Date.now(), today = day.days[0].events.filter(turnsUp)
+  const all = day.days.flatMap(d => d.events).filter(e => turnsUp(e) && Date.parse(e.end) > now).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+  const on = all.filter(e => Date.parse(e.start) <= now).pop()
+  const e = on || all[0]
+  const left = today.filter(x => Date.parse(x.end) > now).length
+  const free = today.length ? Math.max(...today.map(x => Date.parse(x.end))) : 0
+
+  let said = 'All clear'
+  if (e) {
+    const mins = Math.max(1, Math.ceil((Date.parse(e.start) - now) / 60_000))
+    said = on ? `On now · ${lasts(Math.max(1, Math.ceil((Date.parse(e.end) - now) / 60_000)))} left`
+      : mins < 60 ? `Up next · in ${mins} min`
+        : sameDate(e.start, now) ? `Up next · in ${lasts(Math.round(mins / 15) * 15)}`
+          : `Up next · ${new Date(e.start).toLocaleDateString([], { weekday: 'long' })}`
+  }
+  const el = h('div', { class: `cal-next${on ? ' live' : ''}` },
+    h('div', { class: 'next-main' },
+      h('p', { class: 'next-kicker' }, h('span', { class: 'next-dot', 'aria-hidden': 'true' }), h('span', { class: 'next-when' }, said)),
+      h('p', { class: 'next-title' }, e ? e.title : 'Nothing else this week'),
+      e && h('p', { class: 'next-meta' }, icon('clock'), `${spanOf(e.start, e.end)}`, faces(e), e.names.length > 0 && h('span', {}, withWhom(e, 2)))),
+    h('div', { class: 'next-side' },
+      h('div', { class: 'next-stat' }, h('strong', {}, left), h('span', {}, 'left today')),
+      left > 0 && h('div', { class: 'next-stat' }, h('strong', {}, clockOf(free)), h('span', {}, 'all done')),
+      e && sendButton(e, send, 'next-send')),
+    today.length > 0 && ribbon(day, today))
+  return { el, key: `${e?.key}|${Boolean(on)}|${left}` }
+}
+
+/** Today on one line, with where it has got to. */
+function ribbon(day, today) {
+  const at = t => { const [x, y] = t.split(':').map(Number); return x * 60 + y }
+  const start = new Date(day.days[0].date).getTime()
+  const from = e => Math.max(0, (Date.parse(e.start) - start) / 60_000), to = e => Math.min(1440, (Date.parse(e.end) - start) / 60_000)
+  const first = Math.floor(Math.min(at(day.hours.start), ...today.map(from)) / 60) * 60, last = Math.ceil(Math.max(at(day.hours.end), ...today.map(to)) / 60) * 60
+  const pct = m => `${(100 * (m - first)) / (last - first)}%`
+  const bar = h('div', { class: 'ribbon-bar' }, today.map(e => {
+    const bit = h('span', { class: isOver(e) ? 'over' : isOn(e) ? 'on' : null })
+    bit.style.left = pct(from(e)); bit.style.width = `calc(${(100 * (to(e) - from(e))) / (last - first)}% - 2px)`
+    return bit
+  }))
+  const now = minsOf(new Date())
+  if (now > first && now < last) { const dot = h('i', { class: 'ribbon-now' }); dot.style.left = pct(now); bar.append(dot) }
+  const every = last - first > 720 ? 180 : 120
+  const ticks = h('div', { class: 'ribbon-ticks' }, Array.from({ length: Math.floor((last - first) / every) + 1 }, (_, i) => {
+    const t = h('span', {}, new Date(2000, 0, 1, (first + i * every) / 60).toLocaleTimeString([], { hour: 'numeric' })); t.style.left = pct(first + i * every); return t
+  }))
+  return h('div', { class: 'ribbon', 'aria-hidden': 'true' }, bar, ticks)
+}
+
+/** The week side by side, with where Buddy would move things drawn in. */
+function weekGrid(day, { look, show }) {
+  const HOUR = 72, minutes = iso => minsOf(new Date(iso)), at = t => minutes(`2000-01-01T${t}`)
   const weekend = d => [0, 6].includes(new Date(d.date).getDay())
   const cols = day.days.filter((d, i) => !weekend(d) || i === 0 || d.events.length)
-  const sameDay = (iso, d) => new Date(iso).toDateString() === new Date(d.date).toDateString()
   const parts = cols.map(d => {
     const start = Date.parse(d.date), end = start + 86_400_000
     const timed = d.events.filter(e => !e.allDay).map(e => ({ ...e, from: Date.parse(e.start) <= start ? 0 : minutes(e.start), to: Date.parse(e.end) >= end ? 1440 : minutes(e.end) || 1440 }))
-    const ideas = day.suggestions.flatMap(s => [s.move && { title: s.event.title, ...s.move.to, idea: 'move' }, s.hold && { title: 'Focus time', ...s.hold, idea: 'hold' }]).filter(x => x && sameDay(x.start, d)).map(x => ({ ...x, names: [], from: minutes(x.start), to: minutes(x.end) }))
+    const ideas = day.suggestions.flatMap(s => [s.move && { title: s.event.title, ...s.move.to, idea: 'move' }, s.hold && { title: 'Focus time', ...s.hold, idea: 'hold' }]).filter(x => x && sameDate(x.start, d.date)).map(x => ({ ...x, names: [], from: minutes(x.start), to: minutes(x.end) }))
     return { d, all: d.events.filter(e => e.allDay), shown: lanes([...timed, ...ideas]) }
   })
   const every = parts.flatMap(p => p.shown)
-  const first = Math.floor(Math.min(minutes(`2000-01-01T${day.hours.start}`), ...every.map(e => e.from)) / 60)
-  const last = Math.ceil(Math.max(minutes(`2000-01-01T${day.hours.end}`), ...every.map(e => e.to)) / 60)
+  const first = Math.floor(Math.min(at(day.hours.start), ...every.map(e => e.from)) / 60)
+  const last = Math.ceil(Math.max(at(day.hours.end), ...every.map(e => e.to)) / 60)
   const y = m => (m / 60 - first) * HOUR
-  const label = hour => new Date(2000, 0, 1, hour).toLocaleTimeString([], { hour: 'numeric' })
-  const clock = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  const now = new Date()
+  const now = new Date(), mins = minsOf(now), showNow = mins >= first * 60 && mins < last * 60
+
   const block = e => {
-    const tall = y(e.to) - y(e.from)
-    const el = h('li', { class: `week-event${e.idea ? ' idea' : ''}${e.clash ? ' clash' : ''}${e.reply === 'tentative' || e.reply === 'waiting' ? ' maybe' : ''}${e.busy === false || e.reply === 'declined' ? ' free' : ''}${!e.idea && Date.parse(e.end) < now ? ' over' : ''}`,
-      title: `${e.idea === 'move' ? 'Could move here: ' : e.idea ? 'Could keep free: ' : ''}${e.title}\n${clock(e.start)} – ${clock(e.end)}${e.names.length ? `\nwith ${e.names.join(', ')}` : ''}${e.where ? `\n${e.where}` : ''}` },
-      h('strong', {}, e.idea === 'move' ? [icon('arrow'), ` ${e.title}`] : e.title), tall >= 34 && h('span', {}, `${clock(e.start)} – ${clock(e.end)}`),
-      e.clash && h('span', { class: 'skip' }, 'Clash'))
-    el.style.top = `${y(e.from)}px`
-    el.style.height = `${Math.max(16, tall - 2)}px`
-    el.style.left = `${(100 / e.of) * e.lane}%`
-    el.style.width = `calc(${100 / e.of}% - 3px)`
+    const tall = Math.max(16, y(e.to) - y(e.from) - 2)
+    const kind = [e.idea && 'idea', e.clash && 'clash', (e.reply === 'tentative' || e.reply === 'waiting') && 'maybe', (e.busy === false || e.reply === 'declined') && 'free', !e.idea && isOver(e) && 'over', !e.idea && isOn(e) && turnsUp(e) && 'on', tall < 30 ? 'tiny' : tall < 44 && 'half'].filter(Boolean).join(' ')
+    const button = h('button', { type: 'button', class: `cal-event hue-${hueOf(e.title)} ${kind}`,
+      'aria-label': `${e.idea === 'move' ? 'Could move here: ' : e.idea ? 'Could keep free: ' : ''}${e.title}, ${spanOf(e.start, e.end)}${e.clash ? ', clash' : ''}`,
+      title: `${e.title}\n${spanOf(e.start, e.end)}` },
+      h('strong', {}, e.idea && icon('sparkle'), e.title),
+      h('span', { class: 'cal-time' }, tall < 30 ? clockOf(e.start) : spanOf(e.start, e.end)),
+      tall > 96 && e.of === 1 && faces(e, 3), e.clash && icon('clash', 'cal-warn'))
+    button.addEventListener('click', () => show(e, button))
+    const el = h('li', {}, button)
+    el.style.top = `${y(e.from)}px`; el.style.height = `${tall}px`
+    el.style.left = `${(100 / e.of) * e.lane}%`; el.style.width = `calc(${100 / e.of}% - 4px)`
     return el
   }
-  const grid = h('div', { class: 'week', role: 'group', 'aria-label': 'Your week' },
-    h('div', { class: 'week-corner' }),
-    parts.map(p => h('div', { class: `week-head${sameDay(now, p.d) ? ' today' : ''}` },
-      h('strong', {}, new Date(p.d.date).toLocaleDateString([], { weekday: 'short' })), h('span', {}, new Date(p.d.date).getDate()),
-      p.all.map(e => h('span', { class: 'week-all', title: e.title }, e.title)))),
-    h('div', { class: 'week-hours', 'aria-hidden': 'true' }, Array.from({ length: last - first }, (_, i) => { const t = h('span', {}, label(first + i)); t.style.top = `${i * HOUR}px`; return t })),
+  const line = cls => { const l = h('li', { class: `cal-now ${cls}`, 'aria-hidden': 'true', 'data-from': first * 60, 'data-px': HOUR / 60 }); l.style.top = `${y(mins)}px`; return l }
+
+  const grid = h('div', { class: 'cal-grid', role: 'group', 'aria-label': 'Your week' },
+    h('div', { class: 'cal-corner' }),
     parts.map(p => {
-      const col = h('ol', { class: 'week-day', 'aria-label': new Date(p.d.date).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) }, p.shown.map(block))
-      if (sameDay(now, p.d)) { const line = h('li', { class: 'week-now', 'aria-hidden': 'true' }); line.style.top = `${y(now.getHours() * 60 + now.getMinutes())}px`; if (now.getHours() >= first && now.getHours() < last) col.append(line) }
-      return col
+      const busy = h('i', {}); busy.style.width = `${Math.min(100, (p.d.minutes / 480) * 100)}%`
+      return h('div', { class: `cal-head${sameDate(now, p.d.date) ? ' today' : ''}` },
+        h('button', { type: 'button', 'aria-label': `${new Date(p.d.date).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}: ${p.d.meetings} meetings. Open this day`, onclick: () => look('day', p.d.date) },
+          h('span', { class: 'cal-dow' }, new Date(p.d.date).toLocaleDateString([], { weekday: 'short' })), h('span', { class: 'cal-num' }, new Date(p.d.date).getDate()),
+          h('span', { class: 'cal-busy', title: `${lasts(p.d.minutes)} of meetings` }, busy)),
+        p.all.map(e => h('span', { class: `cal-all hue-${hueOf(e.title)}`, title: e.title }, e.title)))
+    }),
+    h('ol', { class: 'cal-hours', 'aria-hidden': 'true' }, Array.from({ length: last - first }, (_, i) => { const t = h('li', {}, new Date(2000, 0, 1, first + i).toLocaleTimeString([], { hour: 'numeric' })); t.style.top = `${i * HOUR}px`; return t }),
+      showNow && (() => { const l = line('cal-now-at'); l.append(h('span', { class: 'cal-now-chip' }, clockOf(now))); return l })()),
+    parts.map(p => {
+      const today = sameDate(now, p.d.date)
+      return h('ol', { class: `cal-day${today ? ' today' : ''}${weekend(p.d) ? ' weekend' : ''}`, 'aria-label': new Date(p.d.date).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) },
+        p.shown.map(block), showNow && line(today ? 'here' : 'there'))
     }))
   grid.style.setProperty('--days', cols.length)
   grid.style.setProperty('--tall', `${(last - first) * HOUR}px`)
   grid.style.setProperty('--hour', `${HOUR}px`)
-  return h('section', { class: 'card' }, h('h2', {}, icon('week'), 'Your week',
-    h('span', { class: 'day-load' }, `${day.days.reduce((n, d) => n + d.meetings, 0)} meetings`)),
-    h('div', { class: 'week-scroll', tabindex: '0', role: 'region', 'aria-label': 'Week calendar' }, grid),
-    h('p', { class: 'week-key hint' }, h('span', { class: 'k' }, 'Meeting'), h('span', { class: 'k clash' }, 'Clash'), h('span', { class: 'k maybe' }, 'Not confirmed'), day.suggestions.some(s => s.move || s.hold) && h('span', { class: 'k idea' }, 'Where I’d move it')))
+  grid.style.setProperty('--open', `${y(at(day.hours.start))}px`)
+  grid.style.setProperty('--shut', `${y(at(day.hours.end))}px`)
+  const box = h('div', { class: 'cal-scroll', tabindex: '0', role: 'region', 'aria-label': 'Week calendar' }, grid)
+  // Open at now, or at the start of the working day; drawn again, stay where it was.
+  const was = view.querySelector('.cal-scroll')?.scrollTop
+  requestAnimationFrame(() => { box.scrollTop = was ?? Math.max(0, y(showNow ? mins : at(day.hours.start)) - 160) })
+  return h('div', {}, box, h('p', { class: 'cal-key' },
+    h('span', {}, icon('clash'), 'Clash'), h('span', { class: 'k maybe' }, 'Not confirmed'), every.some(e => e.idea) && h('span', { class: 'k idea' }, 'Where I’d put it'), h('span', {}, 'Press a meeting for more')))
+}
+
+/** One day, top to bottom, with the gaps in it. */
+function dayAgenda(day, { look, send }) {
+  const d = day.days.find(x => x.date === calDay) || day.days[0]
+  const strip = h('div', { class: 'cal-strip', role: 'group', 'aria-label': 'Day' }, day.days.map(x => h('button', { type: 'button', 'aria-pressed': String(x === d),
+    'aria-label': `${new Date(x.date).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}: ${x.meetings} meetings`, onclick: () => look('day', x.date) },
+    h('span', { class: 'cal-dow' }, new Date(x.date).toLocaleDateString([], { weekday: 'short' })), h('span', { class: 'cal-num' }, new Date(x.date).getDate()),
+    h('span', { class: 'cal-dots', 'aria-hidden': 'true' }, Array.from({ length: Math.min(5, x.meetings) }, () => h('i', {}))))))
+  const rows = []
+  let until = null
+  for (const e of d.events) {
+    if (turnsUp(e)) {
+      const gap = until && Math.round((Date.parse(e.start) - until) / 60_000)
+      if (gap >= 15) rows.push(h('li', { class: 'ag-gap' }, h('span', {}, `${lasts(gap)} free`)))
+      until = Math.max(until || 0, Date.parse(e.end))
+    }
+    const kind = [e.clash && 'clash', isOver(e) && 'over', isOn(e) && turnsUp(e) && 'on', (e.reply === 'tentative' || e.reply === 'waiting') && 'maybe', (e.busy === false || e.reply === 'declined') && 'free'].filter(Boolean).join(' ')
+    rows.push(h('li', { class: `ag-row hue-${hueOf(e.title)} ${kind}` },
+      h('div', { class: 'ag-time' }, e.allDay ? h('strong', {}, 'All day') : [h('strong', {}, clockOf(e.start)), h('span', {}, lasts(longOf(e)))]),
+      h('div', { class: 'ag-card' },
+        h('div', { class: 'ag-what' }, h('strong', {}, e.title), isOn(e) && turnsUp(e) && h('span', { class: 'pill ok' }, 'On now'),
+          e.clash && h('span', { class: 'pill bad' }, icon('clash'), 'Clash'), e.reply === 'waiting' && h('span', { class: 'pill wait' }, icon('help'), 'Not answered'),
+          h('span', { class: 'ag-who' }, faces(e), h('span', {}, [withWhom(e), whereOf(e)].filter(Boolean).join(' · ')))),
+        sendButton(e, send, 'secondary small'))))
+  }
+  return h('div', {}, strip,
+    h('p', { class: 'ag-sum' }, h('strong', {}, new Date(d.date).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })), d.meetings ? `${d.meetings} meeting${d.meetings === 1 ? '' : 's'} · ${lasts(d.minutes)}` : ''),
+    rows.length ? h('ol', { class: 'agenda' }, rows) : h('div', { class: 'ag-none' }, icon('rest'), h('p', {}, 'Nothing on. The day is yours.')))
 }
 
 // Replies being looked over, as changed here: kept while the page is drawn again.
@@ -1562,7 +1798,6 @@ function drawDay(day, token) {
   }
   const clock = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   const span = (a, b) => `${clock(a)} – ${clock(b)}`
-  const hoursOf = m => (m < 60 ? `${m} min` : `${Math.round(m / 30) / 2} h`)
 
   // One suggestion: what is wrong, where it could go, and a message to send.
   const suggestion = s => {
@@ -1591,18 +1826,6 @@ function drawDay(day, token) {
       toast(rec.shared ? 'Buddy is already going to that one.' : 'Buddy will be there.')
     } catch (err) { toast(err.message); button.disabled = false }
   }
-  const event = e => {
-    const over = Date.parse(e.end) < Date.now()
-    const button = e.canJoin ? h('button', { class: 'secondary small', type: 'button' }, icon('robot'), 'Send Buddy') : null
-    button?.addEventListener('click', () => send(e, button))
-    return h('li', { class: `day-event${e.clash ? ' clash' : ''}${over ? ' over' : ''}${e.busy === false || e.reply === 'declined' ? ' free' : ''}` },
-      h('span', { class: 'day-time' }, e.allDay ? 'All day' : span(e.start, e.end)),
-      h('span', { class: 'day-what' }, h('strong', {}, e.title),
-        e.clash && h('span', { class: 'pill bad' }, icon('clash'), 'Clash'), e.reply === 'waiting' && h('span', { class: 'pill wait' }, icon('help'), 'Not answered'),
-        h('span', { class: 'hint' }, [e.names.length ? `with ${e.names.slice(0, 3).join(', ')}${e.people > 3 ? ` and ${e.people - 3} more` : ''}` : null, e.where && !/^https?:/.test(e.where) ? e.where : null].filter(Boolean).join(' · '))),
-      button)
-  }
-
   const address = h('input', { id: 'day-link', type: 'url', placeholder: 'https://…/basic.ics', autocomplete: 'off', spellcheck: 'false' })
   const connect = async (body, button) => {
     const label = [...button.childNodes]
@@ -1666,18 +1889,11 @@ function drawDay(day, token) {
         h('button', { class: 'secondary small', type: 'button', disabled: day.reading, onclick: async () => { try { await api('/api/app/day/refresh', { method: 'POST', body: '{}' }) } catch (e) { toast(e.message) } again() } }, icon('refresh'), day.reading ? 'Reading…' : 'Read again'),
         h('span', { class: 'day-hours' }, 'I work from ', from, ' to ', until)),
       h('details', { class: 'day-more', open: signing.length > 0 || moreOpen }, h('summary', {}, icon('addCalendar'), 'Connect another calendar'), adding)))
-    if (day.days.some(d => d.events.length)) sections.push(weekCalendar(day))
+    sections.push(calendarCard(day, { send }))
     sections.push(h('section', { class: 'card' }, h('h2', {}, icon('tip'), 'What I’d change'),
       day.suggestions.length ? h('ul', { class: 'heartbeat-list' }, day.suggestions.map(suggestion))
         : h('p', { class: 'muted' }, day.reading && !day.calendars.some(c => c.readAt) ? 'Reading your calendar…' : 'Nothing. Your week looks fine.'),
       day.suggestions.some(s => s.move) && h('p', { class: 'hint' }, 'Buddy can only see your calendar, so check a new time suits everyone else.')))
-    // The next two working days in full, with a way to send Buddy to them.
-    const soon = day.days.filter(d => d.events.length || d === day.days[0]).slice(0, 2)
-    for (const d of soon) {
-      sections.push(h('section', { class: 'card' },
-        h('h2', {}, icon('calendar'), d.name[0].toUpperCase() + d.name.slice(1), h('span', { class: 'day-load' }, d.meetings ? `${d.meetings} meeting${d.meetings === 1 ? '' : 's'} · ${hoursOf(d.minutes)}` : 'Free')),
-        d.events.length ? h('ul', { class: 'day-list' }, d.events.map(event)) : h('p', { class: 'muted' }, 'Nothing on.')))
-    }
   }
   view.replaceChildren(...sections)
   if (day.reading || day.mail?.looking || signing.some(x => x.state !== 'failed')) { dayShown = JSON.stringify(day); pollTimer = setTimeout(again, 2500) }
@@ -1778,9 +1994,10 @@ function setupRow(key, what, example) {
   return h('tr', {}, h('td', {}, h('code', {}, key)), h('td', {}, what, example ? h('div', { class: 'hint' }, 'For example: ', h('code', {}, example)) : null))
 }
 
+/** One tab of Help: [id, icon, title, what's in it]. */
 function helpSection(id, iconName, title, ...body) {
-  return h('section', { class: 'card help-section', id: `help-${id}`, 'aria-labelledby': `help-${id}-title` },
-    h('h2', { id: `help-${id}-title` }, icon(iconName), title), ...body)
+  return [id, iconName, title, h('section', { class: 'card help-section', 'aria-labelledby': `help-${id}-title` },
+    h('h2', { id: `help-${id}-title` }, icon(iconName), title), ...body)]
 }
 
 const steps = (...items) => h('ol', { class: 'help-steps' }, items.map(i => h('li', {}, i)))
@@ -1793,19 +2010,7 @@ async function renderHelp(token) {
   const desktop = status?.launcher === 'process'
   const folder = desktop ? '%APPDATA%\\Buddy' : 'the server’s recordings folder'
 
-  const contents = [
-    ['start', 'Getting started'], ['send', 'Sending Buddy'], ['platforms', 'Teams, Meet and Zoom'], ['during', 'During and after the meeting'],
-    ...(desktop ? [['talk', 'Talking to Buddy']] : []),
-    ['day', 'My day'], ['email', 'Email'], ['heartbeat', 'Heartbeat'],
-    ['settings', 'Settings'], ['setup', 'What Buddy needs'], ['files', 'Where your files are'], ['trouble', 'When something goes wrong'],
-  ]
-
-  view.replaceChildren(
-    h('h1', {}, 'Help'),
-    h('p', { class: 'muted' }, 'How to send Buddy to your meetings, and how to set it up for your team.'),
-    h('nav', { class: 'help-contents', 'aria-label': 'On this page' },
-      contents.map(([id, label]) => h('a', { href: `#/help`, 'data-target': `help-${id}` }, label))),
-
+  const pages = [
     helpSection('start', 'lightning', 'Getting started',
       steps(
         h('span', {}, h('strong', {}, 'Install Buddy. '), 'Run ', h('code', {}, 'Buddy Setup.exe'), '. Windows may say it “protected your PC” because the app isn’t signed yet: choose ', h('strong', {}, 'More info'), ', then ', h('strong', {}, 'Run anyway'), '.'),
@@ -2020,15 +2225,14 @@ async function renderHelp(token) {
         desktop && h('span', {}, h('strong', {}, 'The robot doesn’t hear you. '), trail('In Windows Settings → Privacy & security → Microphone, allow desktop apps to use the microphone. If Ctrl+Alt+B does nothing, another app may already use it: use '), h('strong', {}, 'Talk to Buddy'), ' in the tray menu instead.'),
         h('span', {}, h('strong', {}, 'Buddy won’t start. '), 'Quit it from the tray icon and open it again. What it was doing is in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\buddy.log' : 'the server’s log'), '; send that file to whoever looks after Buddy.'),
       )),
-  )
+  ]
 
-  // The contents links scroll within the page rather than changing the route.
-  for (const a of view.querySelectorAll('.help-contents a')) {
-    a.addEventListener('click', e => {
-      e.preventDefault()
-      document.getElementById(a.dataset.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
-  }
+  // Short names for the tabs.
+  const NAMES = { send: 'Sending Buddy', platforms: 'Teams, Meet and Zoom', during: 'During and after', day: 'My day', email: 'Email', heartbeat: 'Heartbeat', setup: 'What Buddy needs', trouble: 'When it goes wrong' }
+  view.replaceChildren(
+    h('h1', {}, 'Help'),
+    h('p', { class: 'muted' }, 'How to send Buddy to your meetings, and how to set it up for your team.'),
+    sideTabs('help', 'Help', pages.map(([id, sign, title, section]) => [id, NAMES[id] || title, sign, section])))
 }
 
 // ---------------------------------------------------------------------------
