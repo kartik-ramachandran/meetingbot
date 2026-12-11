@@ -918,3 +918,9 @@ input[type="time"]::-webkit-calendar-picker-indicator { -webkit-mask-image: var(
 input::-webkit-calendar-picker-indicator:hover { opacity: 1; background: var(--brand); }
 input::-webkit-inner-spin-button { -webkit-appearance: none; width: 18px; height: 20px; opacity: 1; cursor: pointer; background: var(--muted); -webkit-mask: var(--ph-updown) center / contain no-repeat; mask: var(--ph-updown) center / contain no-repeat; }
 @media (forced-colors: active) { input::-webkit-calendar-picker-indicator { forced-color-adjust: none; background: ButtonText; } }
+
+/* The tabs at the top: two-tone icons, solid on the page you're on. */
+.top nav .icon { width: 20px; height: 20px; }
+.top nav a .tab-on, .top nav a[aria-current="page"] .tab-off { display: none; }
+.top nav a[aria-current="page"] .tab-on { display: block; color: var(--brand); }
+@media (max-width: 420px) { .top nav a .icon.icon { display: none; } }

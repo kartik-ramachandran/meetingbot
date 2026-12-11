@@ -91,6 +91,17 @@ const ICONS = {
   trouble: ['regular', 'wrench'],
   learned: ['regular', 'brain'],
   next: ['bold', 'caret-right'],
+  // The tabs: two-tone, and solid for the page you're on.
+  tabMeetings: ['duotone', 'video-camera'],
+  tabMeetingsOn: ['fill', 'video-camera'],
+  tabMyDay: ['duotone', 'calendar-dots'],
+  tabMyDayOn: ['fill', 'calendar-dots'],
+  tabHeartbeat: ['duotone', 'heartbeat'],
+  tabHeartbeatOn: ['fill', 'heartbeat'],
+  tabSettings: ['duotone', 'gear-six'],
+  tabSettingsOn: ['fill', 'gear-six'],
+  tabHelp: ['duotone', 'question'],
+  tabHelpOn: ['fill', 'question'],
 }
 
 // The robot's bubble in the desktop app (desktop/assets/companion.html).
