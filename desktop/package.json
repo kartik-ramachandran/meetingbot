@@ -8,7 +8,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --experimental-test-module-mocks --test reminders.test.js alerts.test.js wellbeing.test.js desk-files.test.js",
+    "test": "node --experimental-test-module-mocks --test reminders.test.js alerts.test.js wellbeing.test.js desk-files.test.js calls.test.js",
     "stage": "node scripts/stage.mjs",
     "dist": "node scripts/stage.mjs && electron-builder --win nsis",
     "setup-file": "node scripts/make-setup.mjs"
@@ -28,6 +28,7 @@
       "companion.js",
       "reminders.js",
       "alerts.js",
+      "calls.js",
       "wellbeing.js",
       "desk-actions.js",
       "desk-files.js",
@@ -46,6 +47,10 @@
       {
         "from": "stage/bot",
         "to": "bot"
+      },
+      {
+        "from": "stage/native",
+        "to": "native"
       },
       {
         "from": "stage/speech",

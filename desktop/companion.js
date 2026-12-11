@@ -459,7 +459,7 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
   // Tray menu: how it tells them about email and the calendar.
   function alertsMenu() {
     const item = (key, label) => ({ label, type: 'checkbox', checked: alerts[key] !== false, click: i => { alerts[key] = i.checked; save(); tick() } })
-    return { label: 'Email and calendar alerts', icon: menuIcon('alerts'), submenu: [item('on', 'Notify me'), item('sound', 'With a sound'), { type: 'separator' }, item('soon', 'Before meetings in my calendar too')] }
+    return { label: 'Alerts', icon: menuIcon('alerts'), submenu: [item('on', 'Notify me'), item('sound', 'With a sound'), { type: 'separator' }, item('soon', 'Before meetings in my calendar too'), item('calls', 'Ask to join when I’m on a call')] }
   }
 
   // Tray menu: which wellbeing reminders, how often, and whether it speaks.
@@ -562,6 +562,8 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
     console.warn(`[companion] ${HOTKEY} is taken by another app; use the tray menu to talk to Buddy`)
   }
   return {
+    /** Whether to ask about a call: not when alerts are off or paused. */
+    askingAboutCalls: () => alerting() && alerts.calls !== false,
     talk: () => listen(),
     recording: () => Boolean(recording),
     stopRecording: () => void stopRecording(),

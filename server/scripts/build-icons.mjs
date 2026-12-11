@@ -94,6 +94,8 @@ const ICONS = {
   next: ['bold', 'caret-right'],
   previous: ['bold', 'caret-left'],
   columns: ['duotone', 'columns'],
+  call: ['duotone', 'phone-call'],
+  searchCall: ['bold', 'magnifying-glass'],
   list: ['bold', 'list-bullets'],
   rising: ['bold', 'trend-up'],
   airplane: ['duotone', 'airplane-tilt'],

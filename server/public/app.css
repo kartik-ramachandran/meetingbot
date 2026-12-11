@@ -1101,3 +1101,23 @@ main:has(.cal), main:has(.side) { max-width: 1240px; }
   .mo-names, .mo-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); } .mo-day { min-height: 76px; padding: 3px; } .mo-top { flex-direction: column; } .mo-event { height: 5px; padding: 0; border-radius: 3px; background: var(--c); } .mo-event > * { display: none; } .mo-more { padding: 0 2px; font-size: 9px; }
   .la-weeks li { grid-template-columns: 104px 1fr 44px; gap: 8px; }
 }
+
+/* A call in progress: shall Buddy join? */
+#calls:empty { display: none; }
+#calls { padding-top: 24px; display: grid; gap: 12px; }
+.call { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 18px; padding: 18px 22px; border-radius: 22px; color: #f2f8f0; background: radial-gradient(360px 180px at 92% -20%, #8fc48a40, transparent 70%), linear-gradient(120deg, #14261d, #24483a 58%, #33664f); box-shadow: 0 12px 34px #16302433; animation: call-in .35s cubic-bezier(.2,.8,.2,1); }
+@keyframes call-in { from { opacity: 0; transform: translateY(-10px); } }
+.call-sign { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: #d4eb8c; color: #1c3427; } .call-sign .icon { width: 26px; height: 26px; }
+.call:not(.going) .call-sign { animation: call-ring 2.4s ease-out infinite; }
+@keyframes call-ring { 0% { box-shadow: 0 0 0 0 #d4eb8c70; } 70%, 100% { box-shadow: 0 0 0 16px #d4eb8c00; } }
+.call-main { min-width: 0; } .call-main > strong { font-size: 17px; letter-spacing: -.2px; } .call-main p { margin: 3px 0 0; font-size: 14px; line-height: 1.5; color: #d2e2d6; overflow-wrap: anywhere; } .call-main b { color: #fff; font-weight: 650; }
+.call-acts { display: flex; align-items: center; gap: 10px; }
+.call button { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 18px; border: 0; border-radius: 999px; font: 650 14px/1 inherit; font-family: inherit; cursor: pointer; white-space: nowrap; }
+.call .call-yes { background: #d4eb8c; color: #1c3427; } .call .call-yes:hover:not(:disabled) { background: #e2f4a8; } .call button:disabled { opacity: .6; cursor: default; }
+.call .call-no { background: #ffffff1c; color: #fff; } .call .call-no:hover { background: #ffffff30; }
+.call-others { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; color: #d2e2d6; } .call .call-other { min-height: 36px; padding: 0 14px; background: #ffffff1c; color: #fff; font-size: 13px; max-width: 100%; white-space: normal; } .call .call-other:hover { background: #ffffff30; }
+.call-link { display: flex; gap: 8px; margin-top: 12px; max-width: 560px; } .call-link input { flex: 1; min-width: 0; height: 42px; padding: 0 16px; border: 1px solid #ffffff30; border-radius: 999px; background: #ffffff14; color: #fff; font: inherit; font-size: 14px; } .call-link input::placeholder { color: #b7cdbd; } .call-link input:focus-visible { outline: 2px solid #d4eb8c; outline-offset: 1px; border-color: transparent; }
+.call button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.add-row { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+@media (max-width: 720px) { .call { grid-template-columns: auto 1fr; } .call-acts { grid-column: 1 / -1; flex-wrap: wrap; } }
+@media (prefers-reduced-motion: reduce) { .call, .call:not(.going) .call-sign { animation: none; } }

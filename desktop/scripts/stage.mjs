@@ -4,7 +4,7 @@
 // settings, sign-ins or recordings.
 
 import { cpSync, rmSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stageSpeech } from './speech.mjs'
@@ -41,4 +41,8 @@ cpSync(path.join(repo, 'server', 'package-lock.json'), path.join(stage, 'server'
 install(path.join(stage, 'server'))
 install(path.join(stage, 'bot'))
 console.log(`staged server and bot in ${stage}`)
+// The little program that notices a call (native/calls.cs), with Windows' own C# compiler.
+const csc = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+mkdirSync(path.join(stage, 'native'), { recursive: true })
+execFileSync(csc, ['/nologo', '/optimize+', '/target:exe', `/out:${path.join(stage, 'native', 'calls.exe')}`, path.join(desktop, 'native', 'calls.cs')], { stdio: 'inherit' })
 await stageSpeech(path.join(desktop, '.speech-cache'), path.join(stage, 'speech'))

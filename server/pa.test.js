@@ -141,6 +141,14 @@ test('the morning brief is numbers and times, never what a meeting is about', as
   assert.ok(!/Review|Priya|https?:/.test(said.text))
 })
 
+test('it knows what a call on now could be, and never says its link', async () => {
+  const t = Date.now() + 2.5 * 3600_000
+  const { on } = pa.alerts(me, { now: t })
+  for (const e of on) assert.deepEqual(Object.keys(e).sort(), ['canJoin', 'key', 'start', 'title'])
+  assert.deepEqual(pa.alerts(me, { now: Date.now() + 30 * 86_400_000 }).on, [])
+  assert.ok(!/https?:/.test(JSON.stringify(on)))
+})
+
 test('it speaks up about a meeting about to start, and knows when they are in one', async () => {
   const starts = events(await pa.view(me)).find(e => e.title === 'Review').start, t = Date.parse(starts)
   assert.deepEqual(pa.alerts(me, { now: t - 6 * 60_000 }).soon, [])

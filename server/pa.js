@@ -286,6 +286,8 @@ export function alerts(user, { now = Date.now() } = {}) {
   return {
     busy: withPeople.some(e => e.reply !== 'waiting' && starts(e) <= now && Date.parse(e.end) > now),
     soon: withPeople.filter(e => starts(e) > now && starts(e) <= now + 5 * 60_000).map(e => ({ id: `soon:${e.key}`, title: e.title, start: e.start, canJoin: joinable(e) })),
+    // What a call on their computer now could be (desktop/calls.js).
+    on: withPeople.filter(e => starts(e) <= now + 10 * 60_000 && Date.parse(e.end) > now).map(e => ({ key: e.key, title: e.title, start: e.start, canJoin: joinable(e) })),
     clashes: suggest(events, { now, hours: me.hours, limit: 20 }).filter(s => s.kind === 'clash' && !me.closed[s.id] && Date.parse(s.event.start) < now + 72 * 3600_000)
       .map(s => ({ id: `clash:${s.id}`, title: s.title, start: s.event.start })),
   }

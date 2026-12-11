@@ -230,6 +230,85 @@ function download(filename, text) {
 // ---------------------------------------------------------------------------
 // Readiness notices, shown on every page
 
+// ---------------------------------------------------------------------------
+// A call on this computer: shall Buddy join it? Only in the desktop app, which
+// is what notices one (desktop/calls.js).
+
+const callBox = document.getElementById('calls')
+const canSeeCalls = Boolean(window.desktopCompanion?.calls)
+
+/** Send Buddy to the call, then on to its page. */
+async function joinCall(call, send, button) {
+  if (!confirm('Send Buddy to this call?\n\nIt will ask to join now, record and transcribe the meeting, and say so in its chat. Make sure the people in it are happy with that.')) return
+  button.disabled = true
+  toast(send.key ? 'Finding the link…' : 'Sending Buddy…')
+  try {
+    const rec = send.key
+      ? await api('/api/app/day/join', { method: 'POST', body: JSON.stringify({ key: send.key }) })
+      : await api('/api/app/meetings', { method: 'POST', body: JSON.stringify({ url: send.url, avatar: true }) })
+    toast(rec.shared ? 'Buddy is already going to that one.' : 'Buddy is on its way. Let it in when it knocks.')
+    if (call) window.desktopCompanion.calls.dismiss(call.id)
+    else showCalls([])
+    location.hash = `#/meetings/${rec.id}`
+  } catch (e) { toast(e.message); button.disabled = false }
+}
+
+function callCard(call) {
+  const where = call?.platform ? `${/^[AEIOU]/.test(call.name) ? 'an' : 'a'} ${call.name} call` : 'a call'
+  const close = h('button', { class: 'call-no', type: 'button' }, call ? 'Not now' : 'Close')
+  close.addEventListener('click', () => { if (call) window.desktopCompanion.calls.dismiss(call.id); showCalls(callsShown.filter(c => c !== call)) })
+  const known = call?.pick || call?.link
+  const join = known && !call.going && h('button', { class: 'call-yes', type: 'button' }, icon('robot'), 'Join and take notes')
+  if (join) join.addEventListener('click', () => joinCall(call, call.pick ? { key: call.pick.key } : { url: call.link }, join))
+  const others = (!call || call.going ? [] : call.options).slice(0, 4).map(o => {
+    const b = h('button', { class: 'call-other', type: 'button' }, icon('calendar'), o.title)
+    b.addEventListener('click', () => joinCall(call, { key: o.key }, b))
+    return b
+  })
+  // No idea which meeting it is: its link is the way in.
+  const link = !known && !call?.going && h('input', { type: 'url', placeholder: 'Paste the call’s link', 'aria-label': 'The call’s link', autocomplete: 'off' })
+  const go = link && h('button', { class: 'call-yes', type: 'submit' }, icon('robot'), 'Join')
+  const form = link && h('form', { class: 'call-link', novalidate: true }, link, go)
+  form && form.addEventListener('submit', e => { e.preventDefault(); if (link.value.trim()) joinCall(call, { url: link.value.trim() }, go); else link.focus() })
+  return h('section', { class: `call${call?.going ? ' going' : ''}`, 'aria-label': 'Call in progress' },
+    h('span', { class: 'call-sign' }, icon('call')),
+    h('div', { class: 'call-main' },
+      h('strong', {}, !call ? 'I can’t see a call on this computer' : `You’re on ${where}`),
+      h('p', {}, !call ? 'If you’re on one, paste its link and I’ll join it.'
+        : call.going ? 'Buddy is already on its way, or in it.'
+          : call.pick ? ['It looks like ', h('b', {}, `“${call.pick.title}”`), '. Want me to join and take notes?']
+            : call.link ? 'Want me to join and take notes?'
+              : others.length ? 'Want me to join? Tell me which meeting it is, or paste its link.'
+                : call.platform === 'microsoft' ? ['Want me to join? Paste its link: in the call, ', ...trail('People → Share invite → Copy meeting link'), '. I can’t join a one-to-one call without one.']
+                  : 'Want me to join? Copy the invite link from the call and paste it here.'),
+      others.length > 0 && h('div', { class: 'call-others' }, call.pick ? h('span', {}, 'Or is it:') : null, others),
+      form),
+    h('div', { class: 'call-acts' }, join, close))
+}
+
+let callsShown = []
+function showCalls(list) {
+  callsShown = list
+  callBox.replaceChildren(...list.map(callCard))
+}
+/** The button: look now. Says so if there is nothing to see. */
+async function checkForCalls(button) {
+  const was = button && [...button.childNodes]
+  if (button) { button.disabled = true; button.replaceChildren(icon('refresh'), 'Looking…') }
+  try {
+    const list = await window.desktopCompanion.calls.check()
+    showCalls(list?.length ? list : [null])
+    callBox.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  } catch { toast('I couldn’t check for calls just now.') }
+  finally { if (button) { button.disabled = false; button.replaceChildren(...was) } }
+}
+if (canSeeCalls) {
+  // What is being typed or chosen there stays, unless the calls have changed.
+  window.desktopCompanion.calls.onChange(list => { if (JSON.stringify(list) !== JSON.stringify(callsShown) && !(callsShown.includes(null) && !list.length)) showCalls(list) })
+  window.desktopCompanion.calls.onCheck(() => checkForCalls())
+  window.desktopCompanion.calls.now().then(showCalls).catch(() => {})
+}
+
 async function refreshNotices() {
   let s
   try { s = await api('/api/app/status') } catch { return }
@@ -519,6 +598,8 @@ function sendForm() {
     return entry
   }
   addEntry(false)
+  const findCall = h('button', { class: 'secondary small', type: 'button' }, icon('call'), 'Check for calls in progress')
+  findCall.addEventListener('click', () => checkForCalls(findCall))
   add.addEventListener('click', () => { if (entries.length < 10) addEntry(true).url.focus() })
   // Talking back is on for new rows when Settings has it on.
   api('/api/app/settings').then(s => {
@@ -534,7 +615,7 @@ function sendForm() {
       h('label', {}, 'Meeting links'),
       list,
       h('div', { class: 'hint', id: 'url-hint' }, 'Google Meet, Microsoft Teams or Zoom: paste the link, or for Teams and Zoom the meeting ID and passcode from the invite.'),
-      h('div', { class: 'row add-row' }, add)),
+      h('div', { class: 'row add-row' }, add, canSeeCalls && findCall)),
     h('div', { class: 'field' },
       h('label', { for: 'bot-name' }, 'Name people will see'),
       name,
@@ -2115,6 +2196,7 @@ async function renderHelp(token) {
       ),
       bullets(
         h('span', {}, h('strong', {}, 'Talk back. '), 'On: it says hello, and answers out loud when someone says its name (“Buddy, note that Priya sends the deck by Friday”). Off: it listens and takes notes without speaking, best for meetings you won’t be in yourself, and cheaper.'),
+        desktop && h('span', {}, h('strong', {}, 'On a call already? '), 'When you’re on a Teams, Meet or Zoom call on this computer, Buddy asks whether to join, with a Windows notification and a bar at the top of this window. ', h('strong', {}, 'Check for calls in progress'), ', on Meetings and in the tray menu, looks straight away. If the call is in your calendar it knows the link; if not, paste it. Buddy can’t join a one-to-one call that has no link. To tell, it asks Windows which app is using the microphone and reads the titles of call windows: it doesn’t listen, and none of it leaves this computer. Turn it off in the tray menu, under Alerts.'),
         h('span', {}, h('strong', {}, 'Several meetings. '), 'Use ', h('strong', {}, 'Add another meeting'), ' to send Buddy to more than one at once.'),
       )),
 

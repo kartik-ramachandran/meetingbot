@@ -13,12 +13,14 @@
 // people a setup file (the same settings as server/.env); the app keeps it in
 // its own folder (%APPDATA%\Buddy) and asks for it on first run.
 
-import { app, BrowserWindow, Tray, Menu, dialog, powerSaveBlocker, shell, nativeImage } from 'electron'
+import { app, BrowserWindow, Tray, Menu, dialog, ipcMain, powerSaveBlocker, session, shell, nativeImage } from 'electron'
+import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { existsSync, cpSync, copyFileSync, mkdirSync, writeFileSync, readFileSync, createWriteStream } from 'node:fs'
 import { format } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createCompanion } from './companion.js'
+import { callsIn, matchCalls, createCallWatch } from './calls.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.NOTETAKER_PORT || 47200)
@@ -92,6 +94,56 @@ const menuIcon = name => nativeImage.createFromPath(path.join(here, 'assets', 'm
 // By the clock: its own drawing, fitted to 16 px so it stays sharp.
 const trayIcon = () => nativeImage.createFromPath(path.join(here, 'assets', 'tray.png'))
 const icon = () => nativeImage.createFromPath(path.join(here, 'assets', 'icon.png'))
+
+// --- Calls on this computer -------------------------------------------------
+// Buddy asks whether to join one: once, as a Windows notification, and in its
+// own window. See calls.js.
+
+const CALLS_EXE = path.join(app.isPackaged ? resources : path.join(here, 'stage'), 'native', 'calls.exe')
+let callWatch = null
+
+/** Which apps are using the microphone, and the windows calls happen in. */
+const onTheMic = () => new Promise((resolve, reject) => {
+  execFile(CALLS_EXE, [String(process.pid)], { windowsHide: true, timeout: 10_000, encoding: 'utf8' }, (error, out) => {
+    try { if (error) throw error; resolve(JSON.parse(out)) } catch (e) { reject(e) }
+  })
+})
+
+async function lookForCalls() {
+  const calls = callsIn(await onTheMic())
+  if (!calls.length) return []
+  const get = async (what, otherwise) => { try { const r = await session.defaultSession.fetch(`${URL_HOME}api/app/${what}`, { signal: AbortSignal.timeout(8000) }); return r.ok ? await r.json() : otherwise } catch { return otherwise } }
+  const [news, meetings] = await Promise.all([get('alerts', {}), get('meetings', [])])
+  return matchCalls(calls, { on: news.on || [], meetings: Array.isArray(meetings) ? meetings : [] })
+}
+
+function watchCalls(notify) {
+  if (process.platform !== 'win32' || !existsSync(CALLS_EXE)) return
+  callWatch = createCallWatch({
+    look: lookForCalls,
+    asking: () => companion.askingAboutCalls(),
+    // Nothing about what the call is: a screen may be shared.
+    ask: call => notify({ title: call.platform ? `You’re on a ${call.name} call` : 'You’re on a call', text: 'Want Buddy to join and take notes? Click to choose.', silent: true, click: showWindow }),
+    changed: list => win?.webContents.send('calls:changed', list),
+  })
+  setInterval(() => void callWatch.tick(), 15_000)
+}
+
+/** From the tray: open the window and look. */
+function checkCalls() {
+  const fresh = !win
+  showWindow()
+  if (fresh) win.webContents.once('did-finish-load', () => setTimeout(() => win?.webContents.send('calls:please-check'), 500))
+  else win.webContents.send('calls:please-check')
+}
+
+// Only Buddy's own page may ask.
+for (const [name, work] of Object.entries({ now: () => callWatch?.waiting() || [], check: () => (callWatch ? callWatch.check() : null), dismiss: id => callWatch?.dismiss(String(id)) })) {
+  ipcMain.handle(`calls:${name}`, (event, value) => {
+    if (event.senderFrame !== event.sender.mainFrame || !event.senderFrame.url.startsWith(URL_HOME)) throw new Error('Not available here.')
+    return work(value)
+  })
+}
 
 /** Ticks and dots in the tray's menu as Phosphor icons rather than Windows' own marks. */
 const withTicks = items => items.map(item => {
@@ -176,6 +228,7 @@ function updateTray() {
     ...(companion ? [
       { label: 'Talk to Buddy', icon: menuIcon('talk'), accelerator: 'CommandOrControl+Alt+B', click: () => companion.talk() },
       ...(companion.recording() ? [{ label: 'Stop screen recording', icon: menuIcon('stop'), click: () => companion.stopRecording() }] : []),
+      { label: 'Check for calls in progress', icon: menuIcon('call'), click: () => checkCalls() },
       { label: 'Show the robot', icon: menuIcon('robot'), click: () => companion.summon() },
       companion.characterMenu(),
       companion.menu(),
@@ -258,6 +311,7 @@ Details are in ${path.join(data, 'buddy.log')}.\n\nIf another copy is running, q
     openMeeting: id => { showWindow(); win.loadURL(`${URL_HOME}#/meetings/${encodeURIComponent(id)}`) },
     openPage: hash => { showWindow(); win.loadURL(`${URL_HOME}${hash}`) },
   })
+  watchCalls(notify)
   updateTray()
   if (!hidden) showWindow()
 })
