@@ -470,13 +470,13 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
       { label: 'Remind me to look after myself', type: 'checkbox', checked: on, click: item => { w.enabled = item.checked; save(); tick() } },
       { label: 'Say them out loud', type: 'checkbox', checked: w.speak !== false, enabled: on, click: item => { w.speak = item.checked; save() } },
       { type: 'separator' },
-      ...Object.entries(KINDS).map(([kind, k]) => ({ label: k.label, enabled: on, submenu: [
+      ...Object.entries(KINDS).map(([kind, k]) => ({ label: k.label, icon: menuIcon(`care-${kind}`), enabled: on, submenu: [
         { label: 'On', type: 'checkbox', checked: w.kinds[kind].on, click: item => { w.kinds[kind].on = item.checked; w.last[kind] = Date.now(); save() } },
         { type: 'separator' },
         ...INTERVALS.map(n => ({ label: `Every ${n} minutes`, type: 'radio', checked: w.kinds[kind].every === n, click: () => { w.kinds[kind].every = n; save() } })),
       ] })),
       { type: 'separator' },
-      { label: 'Show one now', enabled: on && !paused(), click: () => {
+      { label: 'Show one now', icon: menuIcon('show'), enabled: on && !paused(), click: () => {
         hide()
         const kinds = Object.keys(KINDS).filter(k => w.kinds[k].on)
         const kind = kinds[Math.floor(Math.random() * kinds.length)] || 'water'

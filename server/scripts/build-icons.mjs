@@ -90,6 +90,7 @@ const ICONS = {
   folder: ['regular', 'folder-open'],
   trouble: ['regular', 'wrench'],
   learned: ['regular', 'brain'],
+  next: ['bold', 'caret-right'],
 }
 
 // The robot's bubble in the desktop app (desktop/assets/companion.html).

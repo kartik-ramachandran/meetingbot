@@ -91,6 +91,15 @@ let companion = null
 const menuIcon = name => nativeImage.createFromPath(path.join(here, 'assets', 'menu', `${name}.png`))
 const icon = () => nativeImage.createFromPath(path.join(here, 'assets', 'icon.png'))
 
+/** Ticks and dots in the tray's menu as Phosphor icons rather than Windows' own marks. */
+const withTicks = items => items.map(item => {
+  if (item.submenu) return { ...item, submenu: withTicks(item.submenu) }
+  if (item.type !== 'checkbox' && item.type !== 'radio') return item
+  const { type, checked, click, ...rest } = item
+  const sign = type === 'radio' ? (checked ? 'radio-on' : 'radio-off') : (checked ? 'tick-on' : 'tick-off')
+  return { ...rest, icon: menuIcon(sign), click: () => { click({ checked: type === 'radio' || !checked }); updateTray() } }
+})
+
 /** Ask for the setup file. True if one was put in place. */
 async function chooseSetupFile(parent) {
   const { canceled, filePaths } = await dialog.showOpenDialog(parent, {
@@ -107,7 +116,7 @@ async function chooseSetupFile(parent) {
 async function firstRun() {
   if (existsSync(envFile)) return
   const { response } = await dialog.showMessageBox({
-    type: 'info',
+    type: 'info', icon: menuIcon('info'),
     title: 'Set up Buddy',
     message: 'Buddy needs its setup file.',
     detail: 'Whoever looks after Buddy for your team will have sent you a setup file. Choose it now, or later from the tray icon (Load setup file).',
@@ -160,7 +169,7 @@ function showWindow() {
 function updateTray() {
   if (!tray) return
   tray.setToolTip(bots ? `Buddy: ${bots} in ${bots === 1 ? 'a meeting' : 'meetings'}` : 'Buddy')
-  tray.setContextMenu(Menu.buildFromTemplate([
+  tray.setContextMenu(Menu.buildFromTemplate(withTicks([
     { label: 'Open Buddy', icon: menuIcon('open'), click: showWindow },
     ...(companion ? [
       { label: 'Talk to Buddy', icon: menuIcon('talk'), accelerator: 'CommandOrControl+Alt+B', click: () => companion.talk() },
@@ -180,14 +189,14 @@ function updateTray() {
     } },
     { type: 'separator' },
     { label: 'Quit Buddy', icon: menuIcon('quit'), click: () => quit() },
-  ]))
+  ])))
 }
 
 /** Quit, after asking the bots in meetings to leave properly. */
 async function quit(force = false) {
   if (bots && !force) {
     const { response } = await dialog.showMessageBox(win, {
-      type: 'warning', title: 'Quit Buddy',
+      type: 'warning', icon: menuIcon('warning'), title: 'Quit Buddy',
       message: `Buddy is in ${bots === 1 ? 'a meeting' : `${bots} meetings`}.`,
       detail: 'Quitting makes them leave now. The notes cover what they recorded.',
       buttons: ['Leave and quit', 'Keep running'], defaultId: 1, cancelId: 1,
@@ -227,9 +236,9 @@ app.whenReady().then(async () => {
     await startServer()
   } catch (e) {
     console.error('[desktop] could not start:', e?.stack || e)
-    dialog.showErrorBox('Buddy couldn’t start', `${e.message}
+    dialog.showMessageBoxSync({ type: 'error', icon: menuIcon('error'), title: 'Buddy', message: 'Buddy couldn’t start', detail: `${e.message}
 
-Details are in ${path.join(data, 'buddy.log')}.\n\nIf another copy is running, quit it from its tray icon. Otherwise restart the computer and try again.`)
+Details are in ${path.join(data, 'buddy.log')}.\n\nIf another copy is running, quit it from its tray icon. Otherwise restart the computer and try again.` })
     app.exit(1)
     return
   }

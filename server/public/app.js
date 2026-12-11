@@ -70,6 +70,18 @@ function icon(name, cls = '') {
   return svg
 }
 
+/** "Settings → Voice", with the arrows drawn as icons (read out as "then"). */
+function trail(text) {
+  return text.split(' → ').flatMap((part, i) => {
+    if (!i) return [part]
+    const caret = icon('next', 'trail')
+    caret.removeAttribute('aria-hidden')
+    caret.setAttribute('role', 'img')
+    caret.setAttribute('aria-label', 'then')
+    return [caret, part]
+  })
+}
+
 // Icons named in the page's own markup: <span data-icon="…">.
 for (const el of document.querySelectorAll('[data-icon]')) el.replaceWith(icon(el.dataset.icon, el.className))
 
@@ -1401,7 +1413,7 @@ function mailCard(mail, { act, again }) {
   if (!mail.on) {
     return h('section', { class: 'card' }, h('h2', {}, icon('email'), 'Email'),
       h('p', {}, 'Buddy can look through your Gmail every few hours, tell you what needs an answer, remind you about threads that have gone quiet, and write replies for you to look over.'),
-      h('p', { class: 'hint' }, 'It reads with your own Claude account, so the emails it opens go to Claude. It can only read and save drafts: it never sends, deletes or changes anything. Gmail has to be connected at claude.ai → Settings → Connectors.'),
+      h('p', { class: 'hint' }, trail('It reads with your own Claude account, so the emails it opens go to Claude. It can only read and save drafts: it never sends, deletes or changes anything. Gmail has to be connected at claude.ai → Settings → Connectors.')),
       h('button', { class: 'primary small', type: 'button', onclick: () => post('/api/app/mail', { on: true }) }, icon('google'), 'Read my Gmail'))
   }
   const item = i => {
@@ -1545,11 +1557,11 @@ function drawDay(day, token) {
     h('label', { for: 'day-link' }, h('strong', {}, 'Paste your calendar’s private link')),
     h('div', { class: 'row' }, address, addLink),
     h('details', {}, h('summary', {}, 'Where do I find it?'), h('ul', { class: 'help-list' },
-      h('li', {}, h('strong', {}, 'Google: '), 'on a computer, calendar.google.com → Settings → your calendar on the left → Integrate calendar → copy “Secret address in iCal format”.'),
-      h('li', {}, h('strong', {}, 'Outlook: '), 'outlook.com → Settings → Calendar → Shared calendars → Publish a calendar → copy the ICS link. A work calendar may have this switched off; check your employer is happy for you to connect it.'),
+      h('li', {}, h('strong', {}, 'Google: '), trail('on a computer, calendar.google.com → Settings → your calendar on the left → Integrate calendar → copy “Secret address in iCal format”.')),
+      h('li', {}, h('strong', {}, 'Outlook: '), trail('outlook.com → Settings → Calendar → Shared calendars → Publish a calendar → copy the ICS link. A work calendar may have this switched off; check your employer is happy for you to connect it.')),
       h('li', {}, h('strong', {}, 'iCloud: '), 'share the calendar as a Public Calendar and copy the link.')),
       h('p', { class: 'hint' }, 'Anyone with this link can read your calendar, so treat it like a password. Buddy keeps it on this computer and never shows it again.')),
-    day.canUseClaude && !day.calendars.some(c => c.kind === 'claude') && h('p', {}, 'Or, if Google Calendar is connected to your Claude account (claude.ai → Settings → Connectors): ', useClaude)),
+    day.canUseClaude && !day.calendars.some(c => c.kind === 'claude') && h('p', {}, trail('Or, if Google Calendar is connected to your Claude account (claude.ai → Settings → Connectors): '), useClaude)),
     problem)
 
   // Open before? It stays open when the page is drawn again.
@@ -1740,22 +1752,22 @@ async function renderHelp(token) {
 
       h('h3', {}, 'Microsoft Teams'),
       steps(
-        h('span', {}, h('strong', {}, 'Get the link. '), 'In Teams, open ', h('strong', {}, 'Calendar'), ', open the meeting and copy its join link. Or, once in the meeting, open ', h('strong', {}, 'People'), ', then ', h('strong', {}, 'Share invite'), ' → ', h('strong', {}, 'Copy meeting link'), '. For an instant meeting: ', h('strong', {}, 'Calendar → Meet now → Get a link to share'), '.'),
+        h('span', {}, h('strong', {}, 'Get the link. '), 'In Teams, open ', h('strong', {}, 'Calendar'), ', open the meeting and copy its join link. Or, once in the meeting, open ', h('strong', {}, 'People'), ', then ', h('strong', {}, 'Share invite'), trail(' → '), h('strong', {}, 'Copy meeting link'), '. For an instant meeting: ', h('strong', {}, trail('Calendar → Meet now → Get a link to share')), '.'),
         h('span', {}, h('strong', {}, 'Or use the meeting ID. '), 'Paste the ', h('strong', {}, 'Meeting ID'), ' from the invite (12–15 digits) and its ', h('strong', {}, 'Passcode'), ' instead of the link. A link that already ends in ', h('code', {}, '?p=…'), ' carries its passcode: leave the passcode box empty.'),
-        h('span', {}, h('strong', {}, 'Let it in. '), 'In the meeting, open ', h('strong', {}, 'People'), ': Buddy shows under ', h('strong', {}, 'Waiting in lobby'), '. Press ', h('strong', {}, 'Admit'), '. To skip the lobby every time, set ', h('strong', {}, 'Meeting options → Who can bypass the lobby'), ' to Everyone.'),
+        h('span', {}, h('strong', {}, 'Let it in. '), 'In the meeting, open ', h('strong', {}, 'People'), ': Buddy shows under ', h('strong', {}, 'Waiting in lobby'), '. Press ', h('strong', {}, 'Admit'), '. To skip the lobby every time, set ', h('strong', {}, trail('Meeting options → Who can bypass the lobby')), ' to Everyone.'),
       ),
-      h('p', { class: 'hint' }, 'Needs: anonymous users allowed to join meetings (Teams admin centre → Meetings → Meeting policies → “Anonymous users can join a meeting”). For meetings run by another organisation, their setting applies. Don’t paste a chat link (', h('code', {}, '/l/chat/…'), '): that is a conversation, not a meeting. Tested in real Teams meetings.'),
+      h('p', { class: 'hint' }, trail('Needs: anonymous users allowed to join meetings (Teams admin centre → Meetings → Meeting policies → “Anonymous users can join a meeting”). For meetings run by another organisation, their setting applies. Don’t paste a chat link ('), h('code', {}, '/l/chat/…'), '): that is a conversation, not a meeting. Tested in real Teams meetings.'),
 
       h('h3', {}, 'Google Meet'),
       steps(
-        h('span', {}, h('strong', {}, 'Get the link. '), 'Copy the ', h('code', {}, 'meet.google.com/abc-defg-hij'), ' link from the calendar invite, or in the meeting from ', h('strong', {}, 'Meeting details'), ' (the ⓘ button) → ', h('strong', {}, 'Copy joining info'), '.'),
+        h('span', {}, h('strong', {}, 'Get the link. '), 'Copy the ', h('code', {}, 'meet.google.com/abc-defg-hij'), ' link from the calendar invite, or in the meeting from ', h('strong', {}, 'Meeting details'), trail(' (the ⓘ button) → '), h('strong', {}, 'Copy joining info'), '.'),
         h('span', {}, h('strong', {}, 'Let it in. '), 'Buddy asks to join. The host gets a pop-up: press ', h('strong', {}, 'Admit'), ', or ', h('strong', {}, 'View all'), ' then Admit.'),
       ),
-      h('p', { class: 'hint' }, 'Needs: the meeting’s access set so guests can ask to join (in the meeting, ', h('strong', {}, 'Host controls → Meeting access'), ': Open or Trusted). A Restricted meeting turns guests away. Google Meet joining is written but not yet tested in a real meeting: if Buddy doesn’t appear, its log (meeting page → Technical details) says what it saw.'),
+      h('p', { class: 'hint' }, 'Needs: the meeting’s access set so guests can ask to join (in the meeting, ', h('strong', {}, trail('Host controls → Meeting access')), trail(': Open or Trusted). A Restricted meeting turns guests away. Google Meet joining is written but not yet tested in a real meeting: if Buddy doesn’t appear, its log (meeting page → Technical details) says what it saw.')),
 
       h('h3', {}, 'Zoom'),
       steps(
-        h('span', {}, h('strong', {}, 'Get the link. '), 'Copy the ', h('code', {}, 'zoom.us/j/…'), ' link from the invite, or in the meeting from ', h('strong', {}, 'Participants → Invite → Copy invite link'), '.'),
+        h('span', {}, h('strong', {}, 'Get the link. '), 'Copy the ', h('code', {}, 'zoom.us/j/…'), ' link from the invite, or in the meeting from ', h('strong', {}, trail('Participants → Invite → Copy invite link')), '.'),
         h('span', {}, h('strong', {}, 'Or use the meeting ID. '), 'Paste the ', h('strong', {}, 'Meeting ID'), ' (9–11 digits) and its ', h('strong', {}, 'Passcode'), '. A link with ', h('code', {}, '?pwd=…'), ' already carries the passcode.'),
         h('span', {}, h('strong', {}, 'Let it in. '), 'If the meeting has a waiting room, open ', h('strong', {}, 'Participants'), ' and press ', h('strong', {}, 'Admit'), ' next to Buddy.'),
       ),
@@ -1820,7 +1832,7 @@ async function renderHelp(token) {
       bullets(
         h('span', {}, h('strong', {}, 'It never sends. '), 'Save to Gmail drafts puts the reply in your drafts, word for word as you see it, to the people it shows. You send it from Gmail.'),
         h('span', {}, h('strong', {}, 'Ask it. '), '“What’s in my inbox?”, “Who’s waiting on me?”, “Check my email.”'),
-        h('span', {}, h('strong', {}, 'It tells you. '), 'You get a Windows notification when an email needs an answer, when two meetings clash, and five minutes before a meeting in your calendar. While you’re in a meeting, only the next one. Change it from the tray icon → Robot companion → Email and calendar alerts.'),
+        h('span', {}, h('strong', {}, 'It tells you. '), trail('You get a Windows notification when an email needs an answer, when two meetings clash, and five minutes before a meeting in your calendar. While you’re in a meeting, only the next one. Change it from the tray icon → Robot companion → Email and calendar alerts.')),
         h('span', {}, h('strong', {}, 'Where it goes. '), 'It reads through the Gmail connection on your own Claude account, so the emails it opens go to Claude. Buddy keeps them in memory only, not on disk.'),
         h('span', {}, h('strong', {}, 'The morning brief. '), 'On weekday mornings a Windows notification says how many meetings you have, when the first is, whether any clash, and how many emails need you. Numbers and times only, so it’s fine on a shared screen.'))),
     helpSection('heartbeat', 'heartbeat', 'Heartbeat: what needs you',
@@ -1863,7 +1875,7 @@ async function renderHelp(token) {
       h('div', { class: 'help-table-wrap' }, h('table', { class: 'help-table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Setting'), h('th', {}, 'What it is for, and without it'))),
         h('tbody', {},
-          ...(desktop ? [] : [setupRow('TRANSCRIBE_PROVIDER, AZURE_SPEECH_KEY, AZURE_SPEECH_REGION', 'The transcript (speech to text), from Azure AI Speech: the key and region of your Speech resource (Azure portal → the resource → Keys and Endpoint). Without it: meetings are recorded but there is no transcript or notes. OpenAI (OPENAI_API_KEY) or a Whisper server (WHISPER_URL) also work.', 'azure-speech, westus2')]),
+          ...(desktop ? [] : [setupRow('TRANSCRIBE_PROVIDER, AZURE_SPEECH_KEY, AZURE_SPEECH_REGION', trail('The transcript (speech to text), from Azure AI Speech: the key and region of your Speech resource (Azure portal → the resource → Keys and Endpoint). Without it: meetings are recorded but there is no transcript or notes. OpenAI (OPENAI_API_KEY) or a Whisper server (WHISPER_URL) also work.'), 'azure-speech, westus2')]),
           setupRow('SUMMARY_PROVIDER, AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, AZURE_OPENAI_CHAT_DEPLOYMENT', `The notes, and Buddy’s answers when you talk or type to it. ${desktop ? 'Free: a signed-in Claude Code on this computer (no settings needed), or Ollama. With keys: ' : ''}Azure OpenAI (the endpoint, key and the name of the chat model deployment), Claude (ANTHROPIC_API_KEY) or OpenAI. Without any of them: ${desktop ? 'transcripts, but ' : ''}no notes, and the robot cannot answer.`, 'azure-openai'),
         ))),
 
@@ -1905,13 +1917,13 @@ async function renderHelp(token) {
       h('h3', {}, 'On this computer'),
       bullets(
         h('span', {}, 'Windows with Microsoft Edge (Buddy joins meetings through it).'),
-        h('span', {}, 'The microphone allowed for desktop apps (Windows Settings → Privacy & security → Microphone), to talk to the robot.'),
+        h('span', {}, trail('The microphone allowed for desktop apps (Windows Settings → Privacy & security → Microphone), to talk to the robot.')),
         h('span', {}, 'The computer on and awake while Buddy is in a meeting. Buddy keeps it from sleeping and starts with Windows.'),
       ),
       h('p', { class: 'hint' }, 'The README in the repository has step-by-step instructions for each service, and a prompt that has an AI agent create the Azure resources for you.')),
 
     helpSection('files', 'folder', 'Where your files are',
-      h('p', {}, 'Everything about a meeting stays on ', desktop ? 'this computer' : 'the server', ', in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\recordings' : folder), ', one folder per meeting', desktop ? ' (tray icon → Open recordings folder)' : '', ':'),
+      h('p', {}, 'Everything about a meeting stays on ', desktop ? 'this computer' : 'the server', ', in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\recordings' : folder), ', one folder per meeting', desktop ? trail(' (tray icon → Open recordings folder)') : '', ':'),
       bullets(
         h('span', {}, 'the audio, in 25-second pieces'),
         h('span', {}, h('code', {}, 'transcript.txt'), ', ', h('code', {}, 'summary.md'), ' (the notes), and what was said to Buddy (', h('code', {}, 'conversation.jsonl'), ')'),
@@ -1925,7 +1937,7 @@ async function renderHelp(token) {
         h('span', {}, h('strong', {}, 'Nobody let it in. '), 'It waits five minutes in the lobby, then gives up. Press ', h('strong', {}, 'Try again'), ' on the meeting’s page.'),
         h('span', {}, h('strong', {}, '“Transcripts are switched off.” '), 'No transcription key: load the setup file again from the tray icon.'),
         h('span', {}, h('strong', {}, 'It doesn’t answer when spoken to. '), 'Check Talk back was on for that meeting, and say its name at the start of the sentence.'),
-        desktop && h('span', {}, h('strong', {}, 'The robot doesn’t hear you. '), 'In Windows Settings → Privacy & security → Microphone, allow desktop apps to use the microphone. If Ctrl+Alt+B does nothing, another app may already use it: use ', h('strong', {}, 'Talk to Buddy'), ' in the tray menu instead.'),
+        desktop && h('span', {}, h('strong', {}, 'The robot doesn’t hear you. '), trail('In Windows Settings → Privacy & security → Microphone, allow desktop apps to use the microphone. If Ctrl+Alt+B does nothing, another app may already use it: use '), h('strong', {}, 'Talk to Buddy'), ' in the tray menu instead.'),
         h('span', {}, h('strong', {}, 'Buddy won’t start. '), 'Quit it from the tray icon and open it again. What it was doing is in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\buddy.log' : 'the server’s log'), '; send that file to whoever looks after Buddy.'),
       )),
   )
