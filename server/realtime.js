@@ -25,6 +25,8 @@ import { startTasks } from './tasks.js'
 import { LiveRoom, whoIsHere } from './live-room.js'
 import * as settings from './settings.js'
 import { LIVE_WORK_HERE } from './config.js'
+import { synthesize, voiceFor, voiceProviders } from './tts.js'
+import { Mouth } from './say-aloud.js'
 
 const env = process.env
 
@@ -39,12 +41,21 @@ export function useRealtime() {
 
 export const REALTIME_VOICE = env.AZURE_REALTIME_VOICE || 'marin'
 
+/**
+ * The voice picked in Settings, for it to speak with: { provider, voice }.
+ * Null when none was picked: then the model speaks for itself, in its own.
+ */
+export function pickedVoice() {
+  const chosen = settings.get().voice
+  return chosen && voiceProviders()[0] === chosen ? { provider: chosen, voice: voiceFor(chosen) } : null
+}
+
 // Every pause, the model re-reads the conversation so far, and that is billed.
 // "Last 5 minutes" forgets older turns, which roughly halves the cost; the
 // transcript and the notes still cover the whole meeting.
 const MEMORY_MS = { '5m': 5 * 60 * 1000 }
 
-function instructions(botName, people) {
+function instructions(botName, people, readOut) {
   return `You are "${botName}", an AI notetaker listening in a live meeting. You hear everything that is said.
 
 ${whoIsHere(people)}
@@ -61,7 +72,7 @@ When addressed:
 - To a greeting: greet them back briefly.
 - To being told to go ("you can leave", "leave the meeting", "stop recording", "that's all, bye ${botName}"): call leave_meeting. You can leave by yourself; never say that you cannot. Only when they clearly mean you: not when people say goodbye to each other, and not "leave a note".
 
-Speak in one or two short sentences, warm and plain. No lists.`
+Speak in one or two short sentences, warm and plain. No lists.${readOut ? ' What you write is read out loud exactly as it is: plain words only, no symbols, markdown or emoji.' : ''}`
 }
 
 const TOOLS = [
@@ -122,12 +133,29 @@ async function converse(meetingId, bot) {
   let firstAudio = null
   const toModel = o => model?.readyState === WebSocket.OPEN && model.send(JSON.stringify(o))
 
+  // In a voice of their choosing: the model answers in words, spoken here.
+  const picked = pickedVoice()
+  let answering = null, hushed = null        // the answer being given; one that was cut off
+  let spoke = picked && `${picked.provider}:${picked.voice}`
+  const started = () => {
+    if (firstAudio !== null) return
+    firstAudio = Date.now()
+    if (stoppedAt) console.log(`[rt]    ${meetingId} voice started ${firstAudio - stoppedAt}ms after the speaker stopped`)
+  }
+  const mouth = picked && new Mouth({
+    speak: async text => { const { provider, voice, audio } = await synthesize(text); spoke = `${provider}:${voice}`; return audio },
+    play: pcm => {
+      started()
+      for (let i = 0; i < pcm.length && bot.readyState === WebSocket.OPEN; i += 48_000) bot.send(pcm.subarray(i, i + 48_000))
+    },
+  })
+
   // Context, not a turn: the model does not answer it, but knows whose voice
   // comes next. Sent while they are still talking, so it costs no time.
   const tellSpeaker = name => name && toModel({ type: 'conversation.item.create', item: { type: 'message', role: 'system',
     content: [{ type: 'input_text', text: `Talking now: "${name}"` }] } })
 
-  // Told to go: once the goodbye has been heard, or in five seconds regardless.
+  // Told to go: once the goodbye has been heard, or in a few seconds regardless.
   let going = false, gone = false
   const goNow = () => {
     if (gone || bot.readyState !== WebSocket.OPEN) return
@@ -145,14 +173,14 @@ async function converse(meetingId, bot) {
         type: 'session.update',
         session: {
           type: 'realtime',
-          instructions: instructions(botName, room.people),
-          output_modalities: ['audio'],
+          instructions: instructions(botName, room.people, picked),
+          output_modalities: [picked ? 'text' : 'audio'],
           audio: {
             input: {
               format: { type: 'audio/pcm', rate: 24000 },
               turn_detection: { type: 'server_vad', threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 500, create_response: true, interrupt_response: true },
             },
-            output: { format: { type: 'audio/pcm', rate: 24000 }, voice: REALTIME_VOICE },
+            ...(picked ? {} : { output: { format: { type: 'audio/pcm', rate: 24000 }, voice: REALTIME_VOICE } }),
           },
           tools: TOOLS,
           tool_choice: 'auto',
@@ -160,7 +188,7 @@ async function converse(meetingId, bot) {
       })
       room.restart()
       tellSpeaker(room.announce())
-      console.log(`[rt]    ${meetingId} connected to ${env.AZURE_REALTIME_DEPLOYMENT}`)
+      console.log(`[rt]    ${meetingId} connected to ${env.AZURE_REALTIME_DEPLOYMENT}${picked ? `, speaking with ${picked.provider}` : ''}`)
     })
 
     model.on('message', async raw => {
@@ -177,6 +205,7 @@ async function converse(meetingId, bot) {
           break
         case 'input_audio_buffer.speech_started':
           // Someone is talking: stop speaking over them.
+          if (mouth) { hushed = answering; mouth.hush() }
           if (bot.readyState === WebSocket.OPEN) bot.send(JSON.stringify({ type: 'interrupt' }))
           break
         case 'input_audio_buffer.speech_stopped': {
@@ -197,21 +226,29 @@ async function converse(meetingId, bot) {
           if (e.item?.id && !items.some(i => i.id === e.item.id)) items.push({ id: e.item.id, at: Date.now() })
           break
         case 'response.output_audio.delta':
-          if (firstAudio === null) {
-            firstAudio = Date.now()
-            if (stoppedAt) console.log(`[rt]    ${meetingId} voice started ${firstAudio - stoppedAt}ms after the speaker stopped`)
-          }
+          started()
           if (bot.readyState === WebSocket.OPEN) bot.send(Buffer.from(e.delta, 'base64'))
           break
+        case 'response.created':
+          answering = e.response?.id || null
+          break
+        case 'response.output_text.delta':
+          if (mouth && e.response_id !== hushed) mouth.hear(e.delta || '')
+          break
+        case 'response.output_text.done':
         case 'response.output_audio_transcript.done': {
-          const reply = (e.transcript || '').trim()
-          if (going) setTimeout(goNow, 1500)      // it is still being played
+          const inWords = e.type === 'response.output_text.done'
+          if (inWords && (!mouth || e.response_id === hushed)) break
+          const reply = ((inWords ? e.text : e.transcript) || '').trim()
+          // Said by now, or being said: the bot still has it to play.
+          const ms = inWords ? await mouth.end() : 1500
+          if (going) setTimeout(goNow, ms + 500)
           if (!reply) break
           const entry = {
             at: new Date().toISOString(),
             heard: stoppedAt ? '(spoken to the bot)' : '(joined the meeting)',
             reply,
-            voice: `realtime:${REALTIME_VOICE}`,
+            voice: inWords ? spoke : `realtime:${REALTIME_VOICE}`,
             ...(stoppedAt && firstAudio ? { timing: { firstVoiceMs: firstAudio - stoppedAt, provider: 'azure-realtime' } } : {}),
           }
           await appendFile(path.join(dir, 'conversation.jsonl'), JSON.stringify(entry) + '\n').catch(() => {})
@@ -259,7 +296,7 @@ async function converse(meetingId, bot) {
             console.log(`[rt]    ${meetingId} was told to leave`)
             toModel({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: e.call_id, output: JSON.stringify({ leaving: true }) } })
             toModel({ type: 'response.create', response: { instructions: 'Say a goodbye of two to four words, such as "Okay, bye!". Nothing else.', tool_choice: 'none' } })
-            setTimeout(goNow, 5000)
+            setTimeout(goNow, picked ? 8000 : 5000)
           }
           // stay_silent needs nothing: silence is the answer.
           break
@@ -302,7 +339,7 @@ ${text}` }] } })
     if (message?.type !== 'room') return
     const { people, speaker } = room.look(message)
     if (people) {
-      toModel({ type: 'session.update', session: { type: 'realtime', instructions: instructions(botName, people) } })
+      toModel({ type: 'session.update', session: { type: 'realtime', instructions: instructions(botName, people, picked) } })
       console.log(`[rt]    ${meetingId} in the meeting: ${people.join(', ') || 'nobody else'}`)
     }
     tellSpeaker(speaker)

@@ -38,7 +38,7 @@ import { setup, catalog } from './providers.js'
 import * as settings from './settings.js'
 import { finish, botGone, readScreens, readMeetingChat, readTranscriptWithReplies, readTranscript, readTranscriptTurns, readSummary, readAttendees, readRequested, readConversation, prepareGreeting } from './pipeline.js'
 import { VOICES, voiceProviders, voiceFor, listVoices, synthesize } from './tts.js'
-import { realtimeConfigured, useRealtime, REALTIME_VOICE } from './realtime.js'
+import { realtimeConfigured, useRealtime, pickedVoice, REALTIME_VOICE } from './realtime.js'
 import { estimate, hint, TALK_PER_HOUR, CLAUDE_MODELS } from './costs.js'
 import { readBody, send } from './respond.js'
 import * as auth from './auth.js'
@@ -448,6 +448,8 @@ async function voiceCatalog() {
     realtime: realtimeConfigured() ? {
       deployment: process.env.AZURE_REALTIME_DEPLOYMENT,
       voice: REALTIME_VOICE,
+      // Speaking with the voice picked below, rather than its own.
+      picked: Boolean(pickedVoice()),
       on: s.realtime !== false,
       memory: s.realtimeMemory || 'all',
       cost: { all: hint(TALK_PER_HOUR.realtimeAll), '5m': hint(TALK_PER_HOUR.realtime5m) },

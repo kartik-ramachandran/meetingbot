@@ -1503,14 +1503,14 @@ function voiceSection(v, token, errorBox) {
           info('When someone says its name ("Buddy, what did we decide?" or "Buddy, action item for Sam…"), it answers out loud and notes what it was asked to. To do that it has to listen to everything live, which makes it the most expensive part: $1.65–3.25 per meeting-hour, against about $0.60 for transcript and notes alone. Off: it still records, transcribes and writes the notes; it just stays silent.', 'talking back'),
           h('div', { class: 'hint' }, 'The costliest part of a meeting: switch it off to keep costs down. Applies to meetings from now on.'))),
       v.talk && talkStyle(v, token, errorBox),
-      h('p', { class: 'in-use' }, using
+      h('p', { class: 'in-use' }, v.realtime?.on && !v.realtime.picked ? ['Voice in meetings: ', h('strong', {}, `Realtime’s own — ${v.realtime.voice}`), '. The desktop robot uses ', h('strong', {}, using?.label || 'no voice'), '.'] : using
         ? ['Voice: ', h('strong', {}, `${using.label} — ${using.voice}`), backups.length ? `. If that fails: ${backups.join(', then ')}.` : '']
         : h('strong', {}, 'No voice service is set up, so it cannot talk yet.')),
       h('div', { class: 'options' },
         h('label', { class: 'option' }, radio('', !v.chosen),
           h('span', { class: 'option-main' },
             h('span', { class: 'option-title' }, 'Automatic'),
-            h('span', { class: 'option-detail' }, 'Use the first voice service that’s set up.'))),
+            h('span', { class: 'option-detail' }, v.realtime?.on ? `Realtime’s own voice (${v.realtime.voice}), the quickest.` : 'Use the first voice service that’s set up.'))),
         options)))
 }
 
@@ -1546,9 +1546,9 @@ function talkStyle(v, token, errorBox) {
   return h('div', { class: 'options' },
     h('label', { class: 'option' }, radio('realtime', rt.on),
       h('span', { class: 'option-main' },
-        h('span', { class: 'option-title' }, 'Realtime', h('span', { class: 'pill ok' }, icon('lightning'), 'about 1 second'),
+        h('span', { class: 'option-title' }, 'Realtime', h('span', { class: 'pill ok' }, icon('lightning'), rt.picked ? '1 to 2 seconds' : 'about 1 second'),
           info('A voice model hears the meeting directly and starts answering about a second after you stop talking. Every time someone pauses it re-reads the conversation so far to decide whether it was spoken to, and that re-reading is most of the cost.', 'realtime replies')),
-        h('span', { class: 'option-detail' }, `Hears the meeting directly and answers straight away, in its own voice. ${rt.deployment}.`),
+        h('span', { class: 'option-detail' }, `Hears the meeting directly and answers straight away, ${rt.picked ? 'in the voice you picked below' : 'in its own voice'}. ${rt.deployment}.`),
         h('span', { class: 'option-cost' }, rt.memory === '5m' ? rt.cost['5m'] : rt.cost.all),
         rt.on && h('span', { class: 'sub' },
           h('span', { class: 'sub-label', id: 'rt-memory-label' }, 'What it remembers when answering',
