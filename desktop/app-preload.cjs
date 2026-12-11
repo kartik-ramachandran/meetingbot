@@ -11,3 +11,5 @@ contextBridge.exposeInMainWorld('desktopCompanion', {
     onCheck: f => ipcRenderer.on('calls:please-check', () => f()),
   },
 })
+// There's no title bar: the page leaves room for Windows' own buttons.
+window.addEventListener('DOMContentLoaded', () => document.documentElement.classList.add('own-bar'))

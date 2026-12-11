@@ -1070,4 +1070,5 @@ version, or run one for other people over a network, you must give them its sour
 code under the same licence. It comes with no warranty.
 
 Parts made by others keep their own licences: Phosphor Icons (MIT), Whisper and
-whisper.cpp (MIT), Kokoro and sherpa-onnx (Apache 2.0), espeak-ng (GPL 3.0).
+whisper.cpp (MIT), Kokoro and sherpa-onnx (Apache 2.0), espeak-ng (GPL 3.0), and the Bricolage
+Grotesque and Figtree typefaces (SIL Open Font License).

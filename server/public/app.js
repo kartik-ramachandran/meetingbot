@@ -86,6 +86,13 @@ function trail(text) {
   })
 }
 
+/** The top of a page: what it's called, what it's for, and Buddy. */
+function pageHead(title, says, { kicker, mood = '', cls = '' } = {}) {
+  return h('header', { class: `ph ${cls}`.trim() },
+    h('div', { class: 'ph-main' }, kicker && h('p', { class: 'ph-kicker' }, kicker), h('h1', {}, title), says && h('p', { class: 'ph-says' }, says)),
+    h('div', { class: 'ph-bot', 'data-buddy': mood, 'aria-hidden': 'true' }))
+}
+
 // Icons named in the page's own markup: <span data-icon="…">.
 for (const el of document.querySelectorAll('[data-icon]')) el.replaceWith(icon(el.dataset.icon, el.className))
 
@@ -512,7 +519,7 @@ function meetingEntry({ talkDefault, removable, onRemove, onChange, onJoinNow })
     placeholder: 'Meeting link, or the meeting ID from the invite', 'aria-describedby': 'url-hint' })
   // Passcodes are secrets: masked as typed, never shown back by the server.
   const passcode = h('input', { id: `pass-${n}`, type: 'password', autocomplete: 'off', spellcheck: 'false',
-    placeholder: 'Passcode, if it has one', 'aria-label': 'Meeting passcode (optional)', maxlength: 64 })
+    placeholder: 'Passcode', 'aria-label': 'Meeting passcode (optional)', maxlength: 64 })
   // Join now sends Buddy straight away; Schedule for later asks when.
   let mode = 'now'
   const nowBtn = h('button', { type: 'button', class: 'when-btn join-now' }, icon('lightning'), 'Join now')
@@ -532,6 +539,7 @@ function meetingEntry({ talkDefault, removable, onRemove, onChange, onJoinNow })
   laterBtn.addEventListener('click', () => choose('later'))
   const talk = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Talk back', checked: talkDefault })
   const remove = removable && h('button', { class: 'secondary small icon-only', type: 'button', 'aria-label': 'Remove this meeting' }, icon('remove'))
+  url.addEventListener('input', () => { if (/^https?:\/\/\S+\.\S+\/\S/.test(url.value.trim())) window.Look?.smile() })
   const row = h('fieldset', { class: 'meeting-entry' },
     h('legend', { class: 'visually-hidden' }, `Meeting ${n}`),
     h('div', { class: 'entry-top' },
@@ -788,17 +796,42 @@ async function renderHome(token) {
     const was = document.activeElement?.id === 'home-search' ? document.activeElement.selectionStart : null
     old.replaceWith(list)
     if (was !== null) { const s = list.querySelector('#home-search'); s?.focus({ preventScroll: true }); s?.setSelectionRange(was, was) }
-  } else view.replaceChildren(homeHero(sendForm()), list)
+    view.querySelector('.hs')?.replaceWith(homeTiles(meetings || [], false))
+  } else view.replaceChildren(homeHero(sendForm()), homeTiles(meetings || [], true), list)
   if (meetings?.some(m => ACTIVE.has(m.status))) schedule(() => renderHome(token), 5000)
+}
+
+/** Three things worth seeing first: what wants you, what's next, and what Buddy has saved you. */
+function homeTiles(meetings, first) {
+  const tile = (cls, href, sign, big, small, more) => h(href ? 'a' : 'div', { class: `hs-tile ${cls}`, href },
+    h('span', { class: 'hs-sign', 'aria-hidden': 'true' }, icon(sign)),
+    h('span', { class: 'hs-main' }, h('strong', {}, big), h('span', {}, small)),
+    more || (href && icon('next', 'hs-go')))
+  if (!meetings.length) return h('div', { class: 'hs' },
+    tile('lime', null, 'link', 'Paste a link', 'Teams, Meet or Zoom'), tile('white', null, 'joining', 'Let Buddy in', 'It asks everyone first'), tile('deep', null, 'sparkle', 'Get the notes', 'Decisions, actions, who said what'))
+  const link = m => `#/meetings/${m.id}`
+  const live = meetings.find(m => m.status === 'recording') || meetings.find(m => ['starting', 'joining'].includes(m.status))
+  const toShare = meetings.filter(m => m.status === 'done' && m.share === 'waiting'), ready = meetings.filter(m => m.status === 'done')
+  const next = meetings.filter(m => m.status === 'scheduled' && Date.parse(m.joinAt) > Date.now()).sort((a, b) => Date.parse(a.joinAt) - Date.parse(b.joinAt))[0]
+  const mins = meetings.reduce((n, m) => n + (m.recordingSince && m.endedAt ? Math.max(0, Date.parse(m.endedAt) - Date.parse(m.recordingSince)) : 0), 0) / 60_000
+  const say = n => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} h ${n % 60} min`)
+  const number = h('span', {}, say(Math.round(mins)))
+  if (first && mins >= 2) window.Look?.count(number, Math.round(mins), say)
+  return h('div', { class: 'hs' },
+    live ? tile('live', link(live), live.status === 'recording' ? 'recording' : live.status, nameOf(live), live.status === 'recording' ? 'Buddy’s in there now' : statusOf(live).label, h('span', { class: 'sound-bars' }, Array.from({ length: 7 }, () => h('i'))))
+      : toShare.length ? tile('lime', link(toShare[0]), 'send', toShare.length === 1 ? nameOf(toShare[0]) : `${toShare.length} to check`, toShare.length === 1 ? 'Check the notes and share' : 'Notes ready to check and share')
+        : ready.length ? tile('lime', link(ready[0]), 'sparkle', nameOf(ready[0]), 'Your latest notes') : tile('lime', null, 'sparkle', 'Nothing yet', 'Your notes will be here'),
+    next ? tile('white', link(next), 'scheduled', nameOf(next), `Joins ${when(next.joinAt)}`) : tile('white', '#/day', 'calendar', 'Nothing lined up', 'See what’s in your calendar'),
+    tile('deep', null, 'clock', number, 'of meetings, written up for you'))
 }
 
 function homeHero(form) {
   return h('section', { class: 'hh', 'aria-labelledby': 'welcome-title' },
     h('div', { class: 'hh-main' },
-      h('h1', { id: 'welcome-title' }, 'Be present. ', h('span', {}, 'We’ll take notes.')),
-      h('p', { class: 'hh-sub' }, 'Paste a Teams, Meet or Zoom link, and Buddy joins and writes it up.'),
+      h('h1', { id: 'welcome-title' }, h('b', {}, 'Be present. '), h('span', {}, 'We’ll take notes.')),
+      h('p', { class: 'hh-sub' }, 'Paste a Teams, Meet or Zoom link. Buddy joins, listens and writes it up.'),
       form),
-    h('div', { class: 'hh-bot', 'aria-hidden': 'true' },
+    h('div', { class: 'hh-bot', 'data-buddy': '', 'aria-hidden': 'true' },
       h('div', { class: 'orbit orbit-one' }), h('div', { class: 'orbit orbit-two' }),
       h('div', { class: 'companion-head' }, h('div', { class: 'companion-face' },
         h('span', { class: 'eye eye-left' }), h('span', { class: 'eye eye-right' }), h('span', { class: 'smile' }))),
@@ -855,6 +888,7 @@ function meetingHead(m) {
       h('h1', {}, nameOf(m)),
       h('p', { class: 'mh-meta' }, h('span', {}, icon(place.icon), place.name), h('span', {}, icon('calendar'), m.status === 'scheduled' ? `Joins ${when(m.joinAt)}` : when(m.createdAt)), took && h('span', {}, icon('clock'), took)),
       people.length > 0 && h('p', { class: 'mh-people' }, faces({ names: people, people: people.length }, 6), h('span', {}, `${people.slice(0, 3).join(', ')}${people.length > 3 ? ` and ${people.length - 3} more` : ''}`))),
+    h('div', { class: 'mh-bot', 'data-buddy': m.status === 'recording' ? 'live' : m.summary ? 'happy' : '', 'aria-hidden': 'true' }),
     actions.length > 0 && h('div', { class: 'mh-acts' }, actions),
     s.step >= 0 && s.step < 4 && !here && h('ol', { class: 'mh-steps', 'aria-label': 'Progress' }, STEPS.map((label, i) =>
       // "Let in" is what it is waiting for, not what has happened.
@@ -952,6 +986,7 @@ function actionList(m, acts, count) {
       done[tick.checked ? 'add' : 'delete'](a.what)
       li.classList.toggle('ticked', tick.checked)
       tally()
+      if (tick.checked) window.Look?.burst(tick, acts.every(a => done.has(a.what)) ? 60 : 14)
       try { localStorage.setItem(key, JSON.stringify([...done])) } catch { /* private window */ }
     })
     return li
@@ -1000,6 +1035,8 @@ function notesPanel(m) {
     main.push(card('nt-work', 'note', 'Work you asked for', h('p', { class: 'hint' }, `“${w.asked}”. Only you have this.`), markdown(w.text), h('div', { class: 'row' }, copy)))
   }
   if (reminder) (side.length ? side : main).push(reminder)
+  // Neither column much longer than the other.
+  while (main.length && side.length > main.length + 1) main.push(side.pop())
   return h('div', { class: 'nts' }, posted, shareBar(m),
     h('div', { class: `nt-grid${side.length && main.length ? '' : ' one'}` }, main.length > 0 && h('div', {}, main), side.length > 0 && h('div', {}, side)))
 }
@@ -1678,8 +1715,7 @@ function drawSettings(s, token) {
   fallback.addEventListener('change', () => saveSetting({ fallback: fallback.checked }, token, errorBox))
 
   view.replaceChildren(
-    h('h1', {}, 'Settings'),
-    h('p', { class: 'muted' }, 'Choose which services turn the meeting into a transcript and notes. Changes apply straight away, including to a meeting that’s being recorded.'),
+    pageHead('Settings', 'Make Buddy yours. Changes apply straight away, even to a meeting that’s being recorded.'),
     errorBox,
     sideTabs('set', 'Settings', [
       ['meetings', 'In meetings', 'meetings', afterMeetingCard(s, token, errorBox)],
@@ -2429,7 +2465,9 @@ function drawDay(day, token) {
 
   // Open before? It stays open when the page is drawn again.
   const moreOpen = Boolean(view.querySelector('.day-more')?.open)
-  const sections = [h('h1', {}, 'My day'), day.brief?.ready && h('p', { class: 'day-brief' }, icon('robot'), h('span', {}, day.brief.text)), mailCard(day.mail, { act, again })].filter(Boolean)
+  const hour = new Date().getHours()
+  const sections = [pageHead(`Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}.`, day.brief?.ready ? day.brief.text : 'What’s on, what clashes, and what could move.',
+    { kicker: [icon('calendar'), new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })], cls: 'dy' }), mailCard(day.mail, { act, again })].filter(Boolean)
   if (!day.calendars.length) {
     sections.push(h('section', { class: 'card' },
       h('h2', {}, icon('addCalendar'), 'Connect your calendar'),
@@ -2440,7 +2478,7 @@ function drawDay(day, token) {
     const until = timePicker(day.hours.end, 'End of your working day')
     const keep = () => act('/api/app/day/hours', { method: 'POST', body: JSON.stringify({ start: from.value, end: until.value }) })
     from.addEventListener('change', keep); until.addEventListener('change', keep)
-    sections.push(h('section', { class: 'card' }, h('h2', {}, icon('calendar'), 'Calendars'),
+    const calendars = h('section', { class: 'card' }, h('h2', {}, icon('calendar'), 'Calendars'),
       h('ul', { class: 'day-calendars' }, day.calendars.map(c => h('li', {},
         h('span', {}, h('strong', {}, c.name), h('span', { class: 'hint' }, c.reading ? ' Reading…' : c.readAt ? ` Read ${when(c.readAt).replace('Today, ', 'at ')}.` : ''), c.error && h('span', { class: 'bad' }, ` ${c.error}`)),
         c.code === 'signed-out' && h('button', { class: 'primary small', type: 'button', onclick: () => open(c.site) }, icon('signIn'), 'Sign in again'),
@@ -2448,12 +2486,16 @@ function drawDay(day, token) {
       h('div', { class: 'heartbeat-actions' },
         h('button', { class: 'secondary small', type: 'button', disabled: day.reading, onclick: async () => { try { await api('/api/app/day/refresh', { method: 'POST', body: '{}' }) } catch (e) { toast(e.message) } again() } }, icon('refresh'), day.reading ? 'Reading…' : 'Read again'),
         h('span', { class: 'day-hours' }, 'I work from ', from, ' to ', until)),
-      h('details', { class: 'day-more', open: signing.length > 0 || moreOpen }, h('summary', {}, icon('addCalendar'), 'Connect another calendar'), adding)))
+      h('details', { class: 'day-more', open: signing.length > 0 || moreOpen }, h('summary', {}, icon('addCalendar'), 'Connect another calendar'), adding))
+    // Out of the way at the bottom, unless one of them wants something.
+    const wanted = day.calendars.some(c => c.error || c.code) || signing.length > 0
+    if (wanted) sections.push(calendars)
     sections.push(calendarCard(day, { send }))
     sections.push(h('section', { class: 'card' }, h('h2', {}, icon('tip'), 'What I’d change'),
       day.suggestions.length ? h('ul', { class: 'heartbeat-list' }, day.suggestions.map(suggestion))
         : h('p', { class: 'muted' }, day.reading && !day.calendars.some(c => c.readAt) ? 'Reading your calendar…' : 'Nothing. Your week looks fine.'),
       day.suggestions.some(s => s.move) && h('p', { class: 'hint' }, 'Buddy can only see your calendar, so check a new time suits everyone else.')))
+    if (!wanted) sections.push(calendars)
   }
   view.replaceChildren(...sections)
   if (day.reading || day.mail?.looking || signing.some(x => x.state !== 'failed')) { dayShown = JSON.stringify(day); pollTimer = setTimeout(again, 2500) }
@@ -2509,6 +2551,7 @@ async function renderHeartbeat(token) {
     catch (e) { toast(e.message) }
   }
   const mark = async (item, status, li) => {
+    if (status === 'done') window.Look?.burst(li.querySelector('.hb-yes'), hb.inbox.length === 1 ? 60 : 14)
     li.classList.add('going')
     try { await api(`/api/app/heartbeat/items/${item.id}`, { method: 'POST', body: JSON.stringify({ status }) }); setTimeout(redraw, 220) }
     catch (e) { toast(e.message); li.classList.remove('going') }
@@ -2840,8 +2883,7 @@ async function renderHelp(token) {
   // Short names for the tabs.
   const NAMES = { send: 'Sending Buddy', platforms: 'Teams, Meet and Zoom', during: 'During and after', day: 'My day', email: 'Email', heartbeat: 'Heartbeat', setup: 'What Buddy needs', trouble: 'When it goes wrong' }
   view.replaceChildren(
-    h('h1', {}, 'Help'),
-    h('p', { class: 'muted' }, 'How to send Buddy to your meetings, and how to set it up for your team.'),
+    pageHead('How can I help?', 'How to send Buddy to your meetings, and how to set it up for your team.', { mood: 'happy' }),
     sideTabs('help', 'Help', pages.map(([id, sign, title, section]) => [id, NAMES[id] || title, sign, section])))
 }
 
@@ -2889,6 +2931,8 @@ function renderSignIn() {
     h('p', { class: 'hint' }, 'You’ll see only the meetings you sent Buddy to.')))
 }
 
+const loading = () => h('p', { class: 'loading', role: 'status' }, h('i'), h('i'), h('i'), h('span', { class: 'visually-hidden' }, 'Loading…'))
+
 async function route() {
   if (location.hash === '#/signin-failed') {
     toast('Sign-in didn’t complete. Try again, or ask whoever runs Buddy.')
@@ -2918,19 +2962,19 @@ async function route() {
     renderMeeting(m[1], token, true)
   } else if (onSettings) {
     document.title = 'Settings · Buddy'
-    view.replaceChildren(h('p', { class: 'muted' }, 'Loading…'))
+    view.replaceChildren(loading())
     renderSettings(token)
   } else if (onHelp) {
     document.title = 'Help · Buddy'
     renderHelp(token)
   } else if (onHeartbeat) {
     document.title = 'Heartbeat · Buddy'
-    view.replaceChildren(h('p', { class: 'muted' }, 'Loading…'))
+    view.replaceChildren(loading())
     renderHeartbeat(token)
   } else if (onDay) {
     document.title = 'My day · Buddy'
     dayShown = null
-    view.replaceChildren(h('p', { class: 'muted' }, 'Loading…'))
+    view.replaceChildren(loading())
     renderDay(token)
   } else {
     selectedTab = 'notes'
@@ -2941,5 +2985,6 @@ async function route() {
   view.focus({ preventScroll: true })
 }
 
-window.addEventListener('hashchange', () => { selectedTab = 'notes'; meetingShown = null; route() })
+window.addEventListener('hashchange', () => { selectedTab = 'notes'; meetingShown = null; window.Look?.arrive(); route() })
+window.Look?.arrive()
 route()

@@ -204,11 +204,15 @@ async function startServer() {
   throw new Error('Buddy did not start')
 }
 
+const BAR = { color: 'rgba(0, 0, 0, 0)', symbolColor: '#eaf6ea', height: 44 }
+
 function showWindow() {
   if (win) { win.show(); win.focus(); return }
   win = new BrowserWindow({
     width: 1280, height: 860, minWidth: 420, minHeight: 600,
-    title: 'Buddy', icon: icon(), autoHideMenuBar: true, backgroundColor: '#ffffff',
+    title: 'Buddy', icon: icon(), autoHideMenuBar: true, backgroundColor: '#07150f',
+    // The page goes right to the top; Windows' own buttons sit over it.
+    titleBarStyle: 'hidden', titleBarOverlay: BAR,
     webPreferences: { preload: path.join(here, 'app-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   })
   win.loadURL(URL_HOME)
@@ -218,6 +222,12 @@ function showWindow() {
     || (process.env.MS_LOGIN_BASE && url.startsWith(process.env.MS_LOGIN_BASE))
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' } })
   win.webContents.on('will-navigate', (e, url) => { if (!inApp(url)) { e.preventDefault(); shell.openExternal(url) } })
+  // Microsoft's sign-in page knows nothing of that: it gets a strip to drag by.
+  win.webContents.on('did-finish-load', () => {
+    const ours = win.webContents.getURL().startsWith(URL_HOME)
+    try { win.setTitleBarOverlay(ours ? BAR : { ...BAR, color: '#ffffff', symbolColor: '#222222' }) } catch { /* it looks as it did */ }
+    if (!ours) win.webContents.insertCSS('html::before { content: ""; position: fixed; inset: 0 140px auto 0; height: 44px; z-index: 99999; -webkit-app-region: drag; }').catch(() => {})
+  })
   win.on('close', e => {
     if (quitting) return
     e.preventDefault()
