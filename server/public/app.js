@@ -1408,6 +1408,136 @@ function modelPicker({ id, label, value, models, onPick }) {
   return h('span', { class: 'sub' }, h('span', { class: 'sub-label', id: `${id}-label` }, label), select)
 }
 
+// ---------------------------------------------------------------------------
+// Settings → Connections: places Buddy can look things up (server/connections.js)
+
+const CONNECT = {
+  gateway: { name: 'AI gateway', sign: 'hub', tag: 'Everything in one place', say: 'One address and key that opens all the places your gateway knows.', placeholder: 'https://your-gateway.example.com/mcp',
+    steps: ['In your gateway, connect what Buddy should know about, and put it in a group called Buddy.', 'Make an access key that only opens that group.', 'Copy the group’s MCP address and the key here.'] },
+  zapier: { name: 'Zapier', sign: 'lightning', tag: 'Thousands of apps', say: 'Google Drive, Notion, SharePoint, Slack: whatever your Zapier can reach.', placeholder: '', address: 'https://mcp.zapier.com/api/v1/connect',
+    steps: [['Go to ', ['https://mcp.zapier.com', 'mcp.zapier.com'], ', press Add MCP server and choose Other.'], 'Add the apps and searches Buddy should have.', 'On its Connect tab, press Generate token, and paste it here.'] },
+  mcp: { name: 'Any MCP server', sign: 'connect', tag: 'Anything that speaks MCP', say: 'A knowledge base, a wiki, your own tool: if it has an address, it fits.', placeholder: 'https://example.com/mcp',
+    steps: ['Find the server’s MCP address. It often ends in /mcp.', 'If it wants a key or access token, make one.', 'Paste both here. Ones that insist on a sign-in page aren’t supported yet.'] },
+}
+
+/** The box to connect one. */
+function connectDialog(kind, done) {
+  const k = CONNECT[kind]
+  const name = h('input', { type: 'text', id: 'cn-name', value: kind === 'mcp' ? '' : k.name, maxlength: 60, placeholder: 'Company handbook', autocomplete: 'off' })
+  const where = h('input', { type: 'url', id: 'cn-where', value: k.address || '', placeholder: k.placeholder, autocomplete: 'off', spellcheck: 'false' })
+  const key = h('input', { type: 'password', id: 'cn-key', placeholder: kind === 'mcp' ? 'If it needs one' : 'Paste it here', autocomplete: 'off', spellcheck: 'false' })
+  const error = h('div', { class: 'alert bad', role: 'alert' })
+  const go = h('button', { class: 'primary', type: 'submit' }, icon('connect'), 'Connect')
+  const form = h('form', { class: 'look-in', novalidate: true },
+    h('div', { class: 'look-top' }, h('h2', { id: 'cn-title' }, h('span', { class: 'nt-sign' }, icon(k.sign)), `Connect ${kind === 'mcp' ? 'an MCP server' : kind === 'gateway' ? 'your AI gateway' : k.name}`),
+      h('button', { class: 'cal-close', type: 'button', 'aria-label': 'Close', onclick: () => dialog.close() }, icon('remove'))),
+    h('ol', { class: 'cn-steps' }, k.steps.map(s => h('li', {}, [s].flat(1).map(part => (Array.isArray(part) ? h('a', { href: part[0], target: '_blank', rel: 'noopener' }, part[1]) : part))))),
+    h('div', { class: 'field' }, h('label', { for: 'cn-where' }, 'Address'), where),
+    h('div', { class: 'field' }, h('label', { for: 'cn-key' }, kind === 'zapier' ? 'Token' : 'Key'), key, h('div', { class: 'hint' }, 'Kept on ', location.hostname === 'localhost' ? 'this computer' : 'the server', ' and never shown again.')),
+    h('div', { class: 'field' }, h('label', { for: 'cn-name' }, 'What to call it'), name),
+    error, h('div', { class: 'row' }, go))
+  const dialog = h('dialog', { class: 'look cn-dialog', 'aria-labelledby': 'cn-title' }, form)
+  form.addEventListener('submit', async e => {
+    e.preventDefault()
+    error.replaceChildren()
+    if (!where.value.trim()) { where.focus(); return }
+    go.disabled = true
+    go.replaceChildren(icon('refresh'), 'Trying it…')
+    try {
+      const made = await api('/api/app/connections', { method: 'POST', body: JSON.stringify({ kind, name: name.value, address: where.value, key: key.value }) })
+      dialog.close()
+      toast(made.tools.some(t => t.on) ? `Connected to ${made.name}.` : `Connected to ${made.name}, but it has nothing Buddy can look things up with.`)
+      done()
+    } catch (err) { error.replaceChildren(err.message); go.disabled = false; go.replaceChildren(icon('connect'), 'Connect') }
+  })
+  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close() })
+  dialog.addEventListener('close', () => dialog.remove())
+  view.append(dialog)
+  dialog.showModal()
+  ;(k.address ? key : where).focus()
+}
+
+const connOpen = new Set()      // connections whose tools are unfolded
+
+/** One connection: what it is, whether it is on, and what it can be asked. */
+function connectionCard(c, redo) {
+  const change = async body => { try { await api(`/api/app/connections/${c.id}`, { method: 'POST', body: JSON.stringify(body) }) } catch (e) { toast(e.message) } redo() }
+  const toggle = (label, on, off, work, about) => {
+    const box = h('input', { type: 'checkbox', role: 'switch', checked: on, disabled: off })
+    box.addEventListener('change', () => work(box))
+    return h('label', { class: 'cn-toggle' }, box, h('span', {}, label, about && info(about, label.toLowerCase())))
+  }
+  const looks = c.tools.filter(t => t.looks), does = c.tools.length - looks.length, ready = !c.error && looks.some(t => t.on)
+  const again = h('button', { class: 'secondary small', type: 'button' }, icon('refresh'), 'Check again')
+  again.addEventListener('click', async () => { again.disabled = true; again.replaceChildren(icon('refresh'), 'Checking…'); try { await api(`/api/app/connections/${c.id}/check`, { method: 'POST', body: '{}' }) } catch (e) { toast(e.message) } redo() })
+  const remove = h('button', { class: 'secondary small', type: 'button' }, icon('trash'), 'Remove')
+  remove.addEventListener('click', async () => { if (!confirm(`Disconnect ${c.name}? Buddy forgets its key.`)) return; try { await api(`/api/app/connections/${c.id}`, { method: 'DELETE' }) } catch (e) { toast(e.message) } redo() })
+  const list = h('details', { class: 'cn-tools', open: connOpen.has(c.id), ontoggle: e => connOpen[e.currentTarget.open ? 'add' : 'delete'](c.id) },
+    h('summary', {}, looks.length ? `${looks.length} thing${looks.length === 1 ? '' : 's'} it can look up` : 'Nothing it can look up'),
+    h('ul', {}, looks.map(t => {
+      const box = h('input', { type: 'checkbox', checked: t.on, 'aria-label': t.title })
+      box.addEventListener('change', () => change({ tool: { name: t.name, on: box.checked } }))
+      return h('li', {}, h('label', {}, box, h('span', {}, h('strong', {}, t.title), t.description && h('span', {}, t.description))))
+    })),
+    does > 0 && h('p', { class: 'hint' }, icon('lock'), ` ${does} more could change things, so Buddy never uses ${does === 1 ? 'it' : 'them'}.`))
+  return h('section', { class: `cn-card${c.on ? '' : ' off'}` },
+    h('div', { class: 'cn-top' }, h('span', { class: `cn-sign ${c.kind}` }, icon(CONNECT[c.kind]?.sign || 'connect')),
+      h('div', { class: 'cn-name' }, h('strong', {}, c.name), h('span', {}, c.site)),
+      h('span', { class: `pill ${c.error ? 'bad' : !c.on ? '' : ready ? 'ok' : 'wait'}` }, icon(c.error ? 'failed' : ready && c.on ? 'done' : 'info'), c.error ? 'Not reachable' : !c.on ? 'Off' : ready ? 'Ready' : 'Nothing switched on')),
+    c.error && h('p', { class: 'alert bad' }, `Buddy can’t reach it: ${c.error}.`),
+    h('div', { class: 'cn-row' },
+      toggle('On', c.on, false, box => change({ on: box.checked })),
+      toggle('Use it in meetings', c.meetings, !c.on, box => {
+        if (box.checked && !confirm(`Let people in your meetings ask Buddy about ${c.name}?\n\nAnyone there can ask, including guests, and everyone hears the answer. Only do this if that’s fine for everything it can see.`)) { box.checked = false; return }
+        change({ meetings: box.checked })
+      }, 'Off: only you can ask, by talking to the robot on your desktop. On: anyone in a meeting Buddy is talking in can ask, and it answers out loud to everyone.'),
+      h('span', { class: 'cn-acts' }, again, remove)),
+    list)
+}
+
+/** Ask it something, to see that it works. */
+function connectionTry() {
+  const q = h('input', { type: 'text', placeholder: 'How much leave do I get?', 'aria-label': 'A question to try', maxlength: 400 })
+  const go = h('button', { class: 'call-yes', type: 'submit' }, icon('sparkle'), 'Ask')
+  const out = h('div', { class: 'cn-answer', 'aria-live': 'polite', hidden: true })
+  const form = h('form', { class: 'cn-try', novalidate: true }, h('h3', {}, 'Try it'), h('div', {}, q, go), out)
+  form.addEventListener('submit', async e => {
+    e.preventDefault()
+    if (!q.value.trim()) { q.focus(); return }
+    go.disabled = true
+    out.hidden = false
+    out.replaceChildren(h('span', { class: 'face' }, icon('robot')), h('p', { class: 'cn-wait' }, 'Looking…'))
+    try {
+      const r = await api('/api/app/connections/try', { method: 'POST', body: JSON.stringify({ question: q.value }) })
+      out.replaceChildren(h('span', { class: 'face' }, icon('robot')), h('div', {}, h('p', {}, r.answer), r.from.length > 0 && h('p', { class: 'cn-from' }, icon('done'), `Looked in ${r.from.join(' and ')}`)))
+    } catch (err) { out.replaceChildren(h('span', { class: 'face' }, icon('failed')), h('p', {}, err.message)) }
+    go.disabled = false
+  })
+  return form
+}
+
+function connectionsPanel() {
+  const cards = h('div', { class: 'cn-cards' }), tryIt = h('div', {})
+  const redo = async () => {
+    let list
+    try { list = await api('/api/app/connections') } catch (e) { cards.replaceChildren(h('p', { class: 'alert bad' }, e.message)); return }
+    cards.replaceChildren(...list.map(c => connectionCard(c, redo)))
+    const any = list.some(c => c.on && c.tools.some(t => t.on))
+    if (any !== tryIt.childElementCount > 0) tryIt.replaceChildren(...(any ? [connectionTry()] : []))
+  }
+  redo()
+  return h('div', { class: 'conns' },
+    h('section', { class: 'cn-hero' },
+      h('div', {}, h('h2', {}, 'Plug Buddy into what you know'), h('p', {}, 'Connect a knowledge base and ask away: “Buddy, what’s our refund policy?” It looks it up and tells you.')),
+      h('div', { class: 'cn-orbit', 'aria-hidden': 'true' }, h('span', { class: 'cn-core' }, icon('robot')), ['books', 'email', 'chats', 'calendar', 'folder', 'lightning'].map((s, i) => h('span', { class: `cn-dot d${i}` }, icon(s))))),
+    cards,
+    tryIt,
+    h('h3', { class: 'cn-add' }, 'Add a connection'),
+    h('div', { class: 'cn-tiles' }, Object.entries(CONNECT).map(([kind, k]) => h('button', { type: 'button', class: 'cn-tile', onclick: () => connectDialog(kind, redo) },
+      h('span', { class: `cn-sign ${kind}` }, icon(k.sign)), h('strong', {}, k.name), h('em', {}, k.tag), h('span', {}, k.say), h('b', {}, 'Connect', icon('next'))))),
+    h('p', { class: 'hint cn-note' }, icon('lock'), ' Buddy only looks things up: it never uses anything that could change or send something. What it finds goes to your AI service to work out the answer. For anything from work, check your employer is happy with that.'))
+}
+
 function drawSettings(s, token) {
   const errorBox = h('div', { class: 'alert bad', role: 'alert' })
   const t = s.transcription
@@ -1468,6 +1598,7 @@ function drawSettings(s, token) {
           info('If the chosen service is down or its login has expired when a meeting ends, the notes are written by the next service that is set up instead of not at all. No extra cost unless the first one fails.', 'the backup setting'),
           h('div', { class: 'hint' }, 'So a meeting still gets notes if, say, a login has expired.'))))],
       ['voice', 'Talking back', 'voice', voiceSection(s.voice, token, errorBox)],
+      ['connections', 'Connections', 'connect', connectionsPanel()],
       ['cost', 'What it costs', 'cost', costCard(s, token, errorBox)],
     ]),
     h('p', { class: 'muted keys-note' }, icon('lock'), 'Keys and passwords for these services are kept on the server, not here. To set up another service, ask whoever runs this app.'),
@@ -1675,7 +1806,7 @@ async function renderSettings(token) {
   drawSettings(s, token)
   if (!s.canChange) {
     // Everyone can see how Buddy is set up; only admins can change it.
-    for (const el of view.querySelectorAll('input, select, button:not(.info-btn)')) el.disabled = true
+    for (const el of view.querySelectorAll('input, select, button:not(.info-btn):not([role=tab])')) if (!el.closest('.conns')) el.disabled = true
     view.prepend(h('div', { class: 'alert warn' }, h('strong', {}, 'Only an admin can change these settings.'),
       'They apply to everyone’s meetings. Ask whoever runs Buddy if something should change.'))
   }
@@ -2526,7 +2657,8 @@ async function renderHelp(token) {
         h('span', {}, h('strong', {}, 'Who writes the notes: '), 'Azure OpenAI, or Claude. If one fails, the others are tried.'),
         h('span', {}, h('strong', {}, 'Talking back: '), 'on or off by default, the voice, and how much of the meeting it remembers when it answers.'),
         h('span', {}, h('strong', {}, 'One Buddy per meeting: '), 'sending Buddy to a meeting it’s already in opens that one instead.'),
-        h('span', {}, h('strong', {}, 'During and after the meeting: '), 'whether it tells people in the chat that it’s recording, whether it reads what’s shared on screen, and whether it posts the notes in the meeting’s chat as it leaves.'),
+        h('span', {}, h('strong', {}, 'Connections: '), 'places Buddy can look things up for you: your AI gateway, Zapier or any MCP server. Add its address and key, then ask, by talking to the robot: “what’s our refund policy?” It only looks; it never uses anything that could change or send something. It’s for your own questions until you switch on Use it in meetings, as anyone there can ask and everyone hears the answer. What it finds goes to your AI service.'),
+        h('span', {}, h('strong', {}, 'In meetings: '), 'whether it reads what’s shared on screen, and whether it posts the notes in the meeting’s chat as it leaves.'),
       )),
 
     helpSection('setup', 'key', 'What Buddy needs (for whoever sets it up)',

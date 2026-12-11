@@ -94,6 +94,8 @@ const ICONS = {
   next: ['bold', 'caret-right'],
   previous: ['bold', 'caret-left'],
   columns: ['duotone', 'columns'],
+  hub: ['duotone', 'graph'],
+  books: ['duotone', 'books'],
   call: ['duotone', 'phone-call'],
   searchCall: ['bold', 'magnifying-glass'],
   list: ['bold', 'list-bullets'],

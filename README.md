@@ -6,6 +6,21 @@ out loud when someone speaks to it by name, notes action items it is asked to
 note, and writes up the notes when the meeting ends. Anyone can drive it from a
 web page: paste a meeting link, press **Send notetaker**, read the notes after.
 
+## Connections: looking things up
+
+Settings → Connections gives Buddy somewhere to look: an AI gateway, Zapier or any
+MCP server (Streamable HTTP), by its address and key. Ask the desktop robot
+"what's our refund policy?", and it searches there and answers. To try it without
+one: `cd server && node scripts/pretend-handbook.mjs`.
+
+- **It only looks.** A tool that could change or send something is never used, and
+  one that changes its description is switched off until you look at it again.
+- **Yours alone, until you say.** "Use it in meetings" lets anyone in a meeting ask
+  Buddy, who answers out loud to everyone, so it starts off.
+- **Where it goes.** What it finds goes to your AI service to work out the answer.
+  Keys stay in `connections.json`, encrypted where `DATA_KEY` is set.
+- **Not yet:** servers that insist on a sign-in page (OAuth).
+
 ## Architecture
 
 How Buddy works on a Windows PC:

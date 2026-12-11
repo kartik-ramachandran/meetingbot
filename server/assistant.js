@@ -30,11 +30,12 @@ import { documentText } from './documents.js'
 import * as heartbeat from './heartbeat.js'
 import * as pa from './pa.js'
 import * as inbox from './inbox.js'
+import * as connections from './connections.js'
 
 const NAME = 'Buddy'
 const ACTIONS = ['screenshot', 'start_recording', 'stop_recording', 'look_at_screen', 'send_buddy', 'stop_buddy',
   'remind', 'pause_wellbeing', 'open_meeting', 'open_app', 'web_search', 'news', 'read_page', 'open_url',
-  'find_files', 'read_files', 'open_file', 'heartbeat_check', 'heartbeat_done', 'calendar_done', 'join_calendar', 'mail_check']
+  'find_files', 'read_files', 'open_file', 'heartbeat_check', 'heartbeat_done', 'calendar_done', 'join_calendar', 'mail_check', 'look_up']
 // Looked up here, then answered from what was found (see lookUp below).
 const LOOKUPS = ['web_search', 'news', 'read_page']
 
@@ -153,6 +154,7 @@ export async function handleAssistant(req, res, user, { join } = {}) {
       : `Heartbeat ${beat.enabled ? `is on and found nothing waiting on them (last checked ${beat.lastRun || 'never'})` : 'is off: nothing has been checked'}.`) : '',
     inbox.aboutMail(heard) ? (inbox.brief(user) ? `Their email, what needs them:\n${inbox.brief(user)}` : 'Their email has not been read. They can switch that on, on the My day page.') : '',
     calendar ? `Their calendar:\n${calendar.text}` : pa.connected(user) ? '' : 'No calendar is connected. They can connect one on the My day page.',
+    connections.places(user).length ? `Places they have connected for you to look things up in: ${connections.places(user).join(', ')}. There is one more action: {"type":"look_up","question":"<what to find out, in full>"}. Use it for anything about their work, company, documents, customers, projects or how things are done that is not in what you have been given here, rather than the web and rather than saying you don't know; set "say" to something short like "Let me check." You can only look there: if they ask you to change, add or send something in one of those places, say so instead.` : '',
     files.length ? `The files you found on their computer, numbered:\n${files.join('\n')}` : '',
     found ? `The last things you found on the web, numbered:\n${found.map((f, i) => `${i + 1}. ${f.title}${f.source ? ` (${f.source})` : ''} — ${f.link}`).join('\n')}` : '',
     history ? `Conversation so far:\n${history}` : '',
@@ -166,6 +168,15 @@ export async function handleAssistant(req, res, user, { join } = {}) {
     console.log(`[buddy] heard "${heard.slice(0, 100)}" → ${action ? action.type : 'answer'} (${result.provider})`)
     if (action && LOOKUPS.includes(action.type)) ({ say, action } = await lookUp(action, heard, prompt, userKey))
     if (action?.type === 'open_url' && !publicUrl(action.url)) action = null
+    // In the places they have connected. The answer is words only: nothing found there can make it act.
+    if (action?.type === 'look_up') {
+      try {
+        const found = await connections.lookUp(user, String(action.question || heard).slice(0, 600), { context: history, ms: 35_000 })
+        console.log(`[buddy] looked in ${found.from.length} connection(s)${found.found ? '' : ', found nothing'}`)
+        say = found.answer
+      } catch (e) { console.error(`[buddy] could not look it up: ${e.message}`); say = 'Sorry, I couldn’t look that up just now.' }
+      action = null
+    }
     // Heartbeat runs here, in the server, so the robot and the web page see the same list.
     if (action?.type === 'heartbeat_check') {
       heartbeat.run(user, { reason: 'asked' }).catch(e => console.error('[heartbeat]', e.message))

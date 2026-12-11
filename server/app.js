@@ -49,6 +49,7 @@ import * as inbox from './inbox.js'
 import { importChat, readImportedChat, removeChat } from './teamschat.js'
 import { LIVE_WORK_HERE, BLOB, HOSTED, LAUNCHER } from './config.js'
 import { leaving } from './consent.js'
+import * as connections from './connections.js'
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 
@@ -703,6 +704,18 @@ export async function handleApp(req, res, { port }) {
 
   // What Buddy speaks up about by itself (desktop/alerts.js).
   if (pathname === '/api/app/alerts' && req.method === 'GET') return send(res, 200, { ...pa.alerts(user), emails: inbox.alerts(user) })
+
+  // Places Buddy can look things up (connections.js). Each person's are their own.
+  if (pathname === '/api/app/connections' && req.method === 'GET') return send(res, 200, connections.list(user))
+  if (pathname === '/api/app/connections' && req.method === 'POST') return send(res, 201, await connections.add(user, await readJson(req)))
+  if (pathname === '/api/app/connections/try' && req.method === 'POST') {
+    const question = String((await readJson(req)).question || '').trim().slice(0, 600)
+    if (!question) throw fail(400, 'Ask it something first.')
+    return send(res, 200, await connections.lookUp(user, question))
+  }
+  const connection = /^\/api\/app\/connections\/([a-f0-9]{8})(\/check)?$/.exec(pathname)
+  if (connection && req.method === 'POST') return send(res, 200, connection[2] ? await connections.check(user, connection[1]) : connections.change(user, connection[1], await readJson(req)))
+  if (connection && !connection[2] && req.method === 'DELETE') { await connections.remove(user, connection[1]); return send(res, 200, { ok: true }) }
 
   // My day: the calendar, and what could move (pa.js). Nothing here changes a calendar.
   if (pathname === '/api/app/day' && req.method === 'GET') return send(res, 200, await pa.view(user))
