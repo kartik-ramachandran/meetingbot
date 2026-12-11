@@ -124,6 +124,8 @@ a.hs-tile:hover { transform: translateY(-6px); box-shadow: 0 34px 70px -20px #0c
 .hs-tile.live .sound-bars { height: 34px; gap: 4px; } .hs-tile.live .sound-bars i { width: 4px; height: 14px; background: #fff; } .hs-tile.live .sound-bars i:nth-child(3n) { height: 34px; } .hs-tile.live .sound-bars i:nth-child(2n) { height: 24px; }
 .hs-tile.live .hs-main > span { opacity: 1; }
 
+.ms { scroll-margin-top: 80px; }
+
 /* Cards and controls. */
 .card, .nt { border: 0; border-radius: var(--radius); box-shadow: var(--shadow); }
 .card h2, .nt > h2 { font-size: 24px; }

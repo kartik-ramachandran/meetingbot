@@ -11,8 +11,8 @@ const PLATFORMS = {
   zoom: { name: 'Zoom', short: 'Zoom', icon: 'zoom' },
   here: { name: 'Call on this computer', short: 'Call', icon: 'call' },
 }
-/** What a meeting is called: its place, or for a call heard from here, its name. */
-const nameOf = m => m.title || PLATFORMS[m.platform]?.name || 'Meeting'
+/** What a meeting is called: its name, or without one, what kind it is. */
+const nameOf = m => m.title || (m.platform === 'here' || m.platform === 'google' ? PLATFORMS[m.platform].name : PLATFORMS[m.platform] ? `${PLATFORMS[m.platform].short} meeting` : 'Meeting')
 
 // Plain-language status: what it means, what (if anything) the user should do.
 const STATUS = {
@@ -757,7 +757,7 @@ function meetingDay(m) {
 }
 
 const SHOW = {
-  all: ['All', () => true], live: ['On now', m => ACTIVE.has(m.status)], notes: ['With notes', m => m.status === 'done'],
+  all: ['All', () => true], live: ['On now', m => ACTIVE.has(m.status) && m.status !== 'scheduled'], notes: ['With notes', m => m.status === 'done'],
   off: ['Didn’t work', m => ['failed', 'cancelled'].includes(m.status)],
 }
 
@@ -810,7 +810,17 @@ function homeTiles(meetings, first) {
   if (!meetings.length) return h('div', { class: 'hs' },
     tile('lime', null, 'link', 'Paste a link', 'Teams, Meet or Zoom'), tile('white', null, 'joining', 'Let Buddy in', 'It asks everyone first'), tile('deep', null, 'sparkle', 'Get the notes', 'Decisions, actions, who said what'))
   const link = m => `#/meetings/${m.id}`
-  const live = meetings.find(m => m.status === 'recording') || meetings.find(m => ['starting', 'joining'].includes(m.status))
+  // One with no name is told apart by when it was.
+  const called = m => m.title || `${nameOf(m)}, ${sameDate(m.createdAt, Date.now()) ? clock(m.createdAt) : new Date(m.createdAt).toLocaleDateString([], { day: 'numeric', month: 'short' })}`
+  const on = meetings.filter(m => ['recording', 'joining', 'starting'].includes(m.status))
+  const recording = on.filter(m => m.status === 'recording').length
+  const live = on.find(m => m.status === 'recording') || on[0]
+  const bars = h('span', { class: 'sound-bars' }, Array.from({ length: 7 }, () => h('i')))
+  const several = () => {
+    const t = tile('live', '#/', recording ? 'recording' : 'joining', `${on.length} on now`, [recording && `Buddy’s in ${recording}`, on.length > recording && `${recording ? 'w' : 'W'}aiting for ${on.length - recording}`].filter(Boolean).join(', '), bars)
+    t.addEventListener('click', e => { e.preventDefault(); view.querySelector('[data-show="live"]').click(); view.querySelector('.ms').scrollIntoView({ behavior: 'smooth' }) })
+    return t
+  }
   const toShare = meetings.filter(m => m.status === 'done' && m.share === 'waiting'), ready = meetings.filter(m => m.status === 'done')
   const next = meetings.filter(m => m.status === 'scheduled' && Date.parse(m.joinAt) > Date.now()).sort((a, b) => Date.parse(a.joinAt) - Date.parse(b.joinAt))[0]
   const mins = meetings.reduce((n, m) => n + (m.recordingSince && m.endedAt ? Math.max(0, Date.parse(m.endedAt) - Date.parse(m.recordingSince)) : 0), 0) / 60_000
@@ -818,9 +828,10 @@ function homeTiles(meetings, first) {
   const number = h('span', {}, say(Math.round(mins)))
   if (first && mins >= 2) window.Look?.count(number, Math.round(mins), say)
   return h('div', { class: 'hs' },
-    live ? tile('live', link(live), live.status === 'recording' ? 'recording' : live.status, nameOf(live), live.status === 'recording' ? 'Buddy’s in there now' : statusOf(live).label, h('span', { class: 'sound-bars' }, Array.from({ length: 7 }, () => h('i'))))
-      : toShare.length ? tile('lime', link(toShare[0]), 'send', toShare.length === 1 ? nameOf(toShare[0]) : `${toShare.length} to check`, toShare.length === 1 ? 'Check the notes and share' : 'Notes ready to check and share')
-        : ready.length ? tile('lime', link(ready[0]), 'sparkle', nameOf(ready[0]), 'Your latest notes') : tile('lime', null, 'sparkle', 'Nothing yet', 'Your notes will be here'),
+    on.length > 1 ? several()
+      : live ? tile('live', link(live), live.status, called(live), live.status === 'recording' ? 'Buddy’s in there now' : statusOf(live).label, bars)
+      : toShare.length ? tile('lime', link(toShare[0]), 'send', toShare.length === 1 ? called(toShare[0]) : `${toShare.length} to check`, toShare.length === 1 ? 'Check the notes and share' : 'Notes ready to check and share')
+        : ready.length ? tile('lime', link(ready[0]), 'sparkle', called(ready[0]), 'Your latest notes') : tile('lime', null, 'sparkle', 'Nothing yet', 'Your notes will be here'),
     next ? tile('white', link(next), 'scheduled', nameOf(next), `Joins ${when(next.joinAt)}`) : tile('white', '#/day', 'calendar', 'Nothing lined up', 'See what’s in your calendar'),
     tile('deep', null, 'clock', number, 'of meetings, written up for you'))
 }
