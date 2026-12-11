@@ -2,6 +2,7 @@
   "name": "meeting-notetaker-reference-server",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "description": "The notetaker web app and ingest API: send a bot to a meeting, get the transcript and notes.",
   "type": "module",
   "main": "server.js",

@@ -1059,3 +1059,15 @@ change their pages without notice.
 SpongeBob has a bouncing entrance, waving arms and blinking eyes. Thomas rolls
 in with animated wheels, connecting rods, steam and blinking eyes. Both share
 the quiet-time idle turns and reduced-motion support.
+
+## Licence
+
+Copyright © 2026 Kartik Ramachandran.
+
+Buddy is free software under the [GNU Affero General Public License](LICENSE),
+version 3 or later. You may use, change and share it. If you share a changed
+version, or run one for other people over a network, you must give them its source
+code under the same licence. It comes with no warranty.
+
+Parts made by others keep their own licences: Phosphor Icons (MIT), Whisper and
+whisper.cpp (MIT), Kokoro and sherpa-onnx (Apache 2.0), espeak-ng (GPL 3.0).

@@ -2,6 +2,7 @@
   "name": "meeting-notetaker-bot",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "description": "Joins a meeting as a guest participant and streams its audio to an ingest API.",
   "type": "module",
   "main": "src/index.js",

@@ -3,6 +3,7 @@
   "productName": "Buddy",
   "version": "0.7.4",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "description": "Buddy: send it to your Teams, Meet or Zoom meetings for notes, from your own Windows PC.",
   "type": "module",
   "main": "main.js",
