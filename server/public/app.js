@@ -2242,10 +2242,33 @@ function drawDay(day, token) {
 // Heartbeat: what needs you, checked a few times a day (server/heartbeat.js)
 
 const PRIORITY = {
-  P0: { label: 'P0 · today', tone: 'bad' },
-  P1: { label: 'P1 · this week', tone: 'wait' },
-  P2: { label: 'P2 · good to know', tone: '' },
+  P0: { label: 'Today', tone: 'bad', sign: 'lightning' },
+  P1: { label: 'This week', tone: 'wait', sign: 'week' },
+  P2: { label: 'Good to know', tone: '', sign: 'tip' },
 }
+let heartAll = false            // every check shown, rather than the last few
+
+/** The line on a heart monitor: beating when it is on, flat when it is off. */
+function pulseLine(cls) {
+  const NS = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 1200 120')
+  svg.setAttribute('preserveAspectRatio', 'none')
+  svg.setAttribute('class', `hb-line ${cls}`)
+  svg.setAttribute('aria-hidden', 'true')
+  const beat = x => `H${x + 96} q12 -26 24 0 h22 l10 14 l16 -78 l20 104 l14 -40 h24 q18 -34 36 0`
+  const d = cls === 'off' ? 'M0 64 H1200' : `M0 64 ${[0, 300, 600, 900].map(beat).join(' ')} H1200`
+  for (const c of ['under', 'over']) {
+    const path = document.createElementNS(NS, 'path')
+    path.setAttribute('d', d)
+    path.setAttribute('class', c)
+    path.setAttribute('pathLength', '100')
+    svg.append(path)
+  }
+  return svg
+}
+
+const sourceIcon = s => (/mail|outlook/i.test(s) ? 'email' : /chat|teams/i.test(s) ? 'chats' : /calendar/i.test(s) ? 'calendar' : 'notes')
 
 async function renderHeartbeat(token) {
   let hb
@@ -2264,64 +2287,87 @@ async function renderHeartbeat(token) {
     try { await api('/api/app/heartbeat/run', { method: 'POST', body: '{}' }); toast('Checking now. This takes a minute or two.'); setTimeout(redraw, 1500) }
     catch (e) { toast(e.message) }
   }
-  const mark = async (item, status) => {
-    try { await api(`/api/app/heartbeat/items/${item.id}`, { method: 'POST', body: JSON.stringify({ status }) }); redraw() }
-    catch (e) { toast(e.message) }
+  const mark = async (item, status, li) => {
+    li.classList.add('going')
+    try { await api(`/api/app/heartbeat/items/${item.id}`, { method: 'POST', body: JSON.stringify({ status }) }); setTimeout(redraw, 220) }
+    catch (e) { toast(e.message); li.classList.remove('going') }
   }
 
   const clock = t => new Date(`2000-01-01T${t.padStart(5, '0')}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   const times = hb.times.length > 6 ? `every hour from ${clock(hb.times[0])} to ${clock(hb.times[hb.times.length - 1])}` : `at ${hb.times.map(clock).join(', ')}`
-  const head = h('section', { class: 'card heartbeat-head' },
-    h('p', {}, 'Heartbeat checks your work while you get on with it, ', h('strong', {}, times), ' on weekdays. An hour with nothing new costs nothing: it only asks the AI when something arrived, or every few hours for what’s coming up. It looks at what changed: new mail, what you sent, the next two days of your calendar, recent Teams chats, and your meetings’ notes. It asks your AI what needs you, and keeps the answers here. For anything due today, the robot walks over.'),
-    h('p', { class: 'hint' }, 'It only reads, never sends, replies, accepts or deletes anything. What it reads goes to the AI service in your setup file, like your meeting notes. Each night it looks back at what you finished or dismissed, to learn what matters to you.'),
-    h('div', { class: 'heartbeat-actions' },
-      hb.enabled
-        ? h('button', { class: 'secondary small', onclick: () => setEnabled(false) }, icon('power'), 'Turn off')
-        : h('button', { class: 'primary small', onclick: () => setEnabled(true) }, icon('power'), 'Turn on'),
-      h('button', { class: hb.enabled ? 'primary small' : 'secondary small', onclick: runNow, disabled: hb.running }, icon('refresh'), hb.running ? 'Checking…' : 'Check now'),
-      h('span', { class: 'muted' }, hb.running ? 'Checking now.' : [
-        hb.lastRun ? `Last checked ${when(hb.lastRun)}.` : 'Not checked yet.',
-        hb.nextRun ? ` Next ${when(hb.nextRun)}.` : '',
-      ].join(''))),
-    hb.connected
-      ? h('p', { class: 'hint' }, icon('done'), ' Reading your Outlook mail, calendar and Teams chats.')
-      : authState?.configured
-        ? h('div', { class: 'alert info' }, h('strong', {}, 'Let Heartbeat read your Outlook and Teams. '),
-          'Until then it only sees Buddy’s own meetings. Microsoft will ask you to allow reading (not sending) your mail, calendar and chats. ',
-          h('a', { class: 'btn primary small', href: `/api/auth/login?scope=work&returnTo=${encodeURIComponent('/#/heartbeat')}` }, icon('microsoft'), 'Connect Outlook and Teams'))
-        : h('div', { class: 'alert info' }, h('strong', {}, 'Heartbeat only sees Buddy’s own meetings for now. '),
-          'Reading Outlook mail, the calendar and Teams chats needs Microsoft sign-in, set up in the setup file (MS_CLIENT_ID and MS_TENANT_ID, see Help). The app registration needs the delegated permissions Mail.Read, Calendars.Read and Chat.Read.'))
+  const of = p => hb.inbox.filter(i => i.priority === p)
+  const n = hb.inbox.length, today = of('P0').length
+  const button = (cls, sign, label, work, off) => h('button', { class: cls, type: 'button', onclick: work, disabled: off }, icon(sign), label)
+  const stat = (value, label) => h('div', { class: 'next-stat' }, h('strong', {}, value), h('span', {}, label))
 
-  const item = i => h('li', { class: `heartbeat-item ${i.priority}` },
-    h('div', { class: 'heartbeat-item-head' },
-      h('span', { class: `pill ${PRIORITY[i.priority]?.tone || ''}` }, PRIORITY[i.priority]?.label || i.priority),
-      h('strong', {}, i.title)),
-    i.detail ? h('p', {}, i.detail) : null,
-    i.nextStep ? h('p', {}, h('strong', {}, 'Next: '), i.nextStep) : null,
-    h('p', { class: 'hint' }, [i.source, `${i.confidence} confidence`, when(i.createdAt)].filter(Boolean).join(' · ')),
-    h('div', { class: 'heartbeat-item-actions' },
-      h('button', { class: 'secondary small', onclick: () => mark(i, 'done') }, icon('check'), 'Done'),
-      h('button', { class: 'secondary small', onclick: () => mark(i, 'dismissed') }, icon('remove'), 'Not needed')))
+  const hero = h('section', { class: `mh hb${hb.enabled || hb.running ? ' live' : ''}`, 'aria-live': 'polite' },
+    h('div', { class: 'mh-top' },
+      h('p', { class: 'mh-status' }, hb.enabled || hb.running ? h('span', { class: 'next-dot', 'aria-hidden': 'true' }) : icon('power'), hb.running ? 'Checking now' : hb.enabled ? 'On' : 'Off'),
+      h('h1', {}, hb.running && !n ? 'Taking your pulse…' : n ? `${n} thing${n === 1 ? '' : 's'} need${n === 1 ? 's' : ''} you` : hb.lastRun ? 'All clear' : 'Heartbeat'),
+      h('p', { class: 'mh-meta' },
+        hb.lastRun && h('span', {}, icon('clock'), `Checked ${when(hb.lastRun).replace('Today, ', 'today at ')}`), hb.nextRun && h('span', {}, icon('next'), `Next ${when(hb.nextRun).replace('Today, ', 'today at ')}`),
+        !hb.lastRun && h('span', {}, 'It looks through your work while you get on with it, and brings you only what needs you.'))),
+    h('div', { class: 'hb-right' },
+      h('div', { class: 'hb-stats' }, stat(today, 'today'), stat(of('P1').length, 'this week'), stat(hb.recentlyClosed?.length || 0, 'cleared')),
+      h('div', { class: 'mh-acts' },
+        !hb.enabled && button('mh-main', 'power', 'Turn on', () => setEnabled(true)),
+        button(hb.enabled ? 'mh-main' : 'mh-quiet', 'refresh', hb.running ? 'Checking…' : 'Check now', runNow, hb.running),
+        hb.enabled && button('mh-quiet', 'power', 'Turn off', () => setEnabled(false)))),
+    pulseLine(hb.running ? 'fast' : hb.enabled ? 'on' : 'off'))
 
-  const inbox = h('section', { class: 'card' },
-    h('h2', {}, icon('action'), 'Needs you'),
-    hb.inbox.length ? h('ul', { class: 'heartbeat-list' }, hb.inbox.map(item))
-      : h('p', { class: 'muted' }, hb.lastRun ? 'Nothing waiting on you.' : 'Nothing yet. Turn Heartbeat on, or check now.'))
+  const dots = c => { const k = { high: 3, medium: 2, low: 1 }[String(c).toLowerCase()] || 0; return k > 0 && h('span', { class: 'hb-sure', title: `${c} confidence`, role: 'img', 'aria-label': `${c} confidence` }, [1, 2, 3].map(i => h('i', { class: i <= k ? 'on' : null }))) }
+  const item = i => {
+    const li = h('li', { class: `hb-item ${i.priority}` },
+      h('span', { class: 'hb-sign', 'aria-hidden': 'true' }, icon(sourceIcon(i.source || ''))),
+      h('div', { class: 'hb-body' },
+        h('strong', {}, i.title),
+        i.detail && h('p', {}, i.detail),
+        i.nextStep && h('p', { class: 'hb-next' }, icon('arrow'), h('span', {}, i.nextStep)),
+        h('p', { class: 'hb-from' }, [i.source, when(i.createdAt)].filter(Boolean).join(' · '), dots(i.confidence))),
+      h('div', { class: 'hb-acts' },
+        h('button', { class: 'hb-yes', type: 'button', title: 'Done', 'aria-label': `Done: ${i.title}`, onclick: () => mark(i, 'done', li) }, icon('check')),
+        h('button', { class: 'hb-no', type: 'button', title: 'Not needed', 'aria-label': `Not needed: ${i.title}`, onclick: () => mark(i, 'dismissed', li) }, icon('remove'))))
+    return li
+  }
+  const card = (cls, sign, title, ...inside) => h('section', { class: `nt ${cls}` }, h('h2', {}, h('span', { class: 'nt-sign' }, icon(sign)), title), ...inside)
 
-  const log = h('section', { class: 'card' },
-    h('h2', {}, icon('clock'), 'Checkpoints'),
-    hb.checkpoints.length ? h('ul', { class: 'heartbeat-log' }, hb.checkpoints.map(c => h('li', {},
-      h('strong', {}, `${when(c.at)} · ${c.kind === 'reflection' ? 'Nightly reflection' : c.reason === 'asked' ? 'Checked when asked' : 'Scheduled check'}`),
-      c.error ? h('p', { class: 'bad' }, `It didn’t finish: ${c.error}`) : null,
-      c.reflection ? h('p', {}, c.reflection) : null,
-      c.checked ? h('p', {}, c.checked) : null,
-      c.quiet ? h('p', { class: 'muted' }, c.quiet) : null,
-      c.added ? h('p', {}, `${c.added} new item${c.added === 1 ? '' : 's'}.`) : null,
-      c.unreachable ? h('p', { class: 'hint' }, `Couldn’t see: ${c.unreachable}`) : null)))
-      : h('p', { class: 'muted' }, 'No checks yet.'),
-    hb.preferences.length ? h('div', {}, h('h3', {}, icon('learned'), ' What it has learned'), bullets(...hb.preferences)) : null)
+  const main = n
+    ? Object.keys(PRIORITY).filter(p => of(p).length).map(p => {
+      const c = card(`hb-group ${p}`, PRIORITY[p].sign, PRIORITY[p].label, h('ul', { class: 'hb-list' }, of(p).map(item)))
+      c.querySelector('h2').append(h('span', { class: 'nt-count' }, of(p).length))
+      return c
+    })
+    : [h('section', { class: 'nt nt-none' }, icon('heartbeat'), h('h3', {}, hb.lastRun ? 'Nothing waiting on you' : 'Nothing yet'), h('p', {}, hb.lastRun ? 'Enjoy it.' : 'Turn Heartbeat on, or check now.'))]
 
-  view.replaceChildren(h('h1', {}, 'Heartbeat'), head, inbox, log)
+  // What it can see, if that is not everything.
+  if (!hb.connected) main.push(h('section', { class: 'nt hb-connect' }, h('span', { class: 'nt-sign' }, icon('microsoft')),
+    h('div', {}, h('h3', {}, authState?.configured ? 'Let it read your Outlook and Teams' : 'It only sees Buddy’s own meetings for now'),
+      h('p', {}, authState?.configured ? 'Microsoft asks you to allow reading, not sending, your mail, calendar and chats.' : 'Reading Outlook mail, the calendar and Teams chats needs Microsoft sign-in, set up in the setup file. Help says how.')),
+    authState?.configured
+      ? h('a', { class: 'btn primary small', href: `/api/auth/login?scope=work&returnTo=${encodeURIComponent('/#/heartbeat')}` }, icon('connect'), 'Connect')
+      : h('a', { class: 'btn secondary small', href: '#/help' }, icon('help'), 'Help')))
+
+  const said = c => [
+    c.error && h('p', { class: 'bad' }, `It didn’t finish: ${c.error}`),
+    (c.reflection || c.checked) && h('p', {}, c.reflection || c.checked),
+    c.quiet && h('p', {}, c.quiet),
+    c.unreachable && h('p', { class: 'hint' }, `Couldn’t see: ${c.unreachable}`),
+  ].filter(Boolean)
+  const shown = heartAll ? hb.checkpoints : hb.checkpoints.slice(0, 4)
+  const side = [
+    hb.checkpoints.length > 0 && card('hb-log', 'clock', 'Recent checks',
+      h('div', { class: 'nt-topics' }, shown.map(c => h('div', { class: c.error ? 'bad' : c.added ? 'new' : null },
+        h('h3', {}, c.kind === 'reflection' ? 'Nightly reflection' : c.reason === 'asked' ? 'Checked when asked' : 'Scheduled check', c.added > 0 && h('span', { class: 'pill ok' }, `${c.added} new`)),
+        h('p', { class: 'hb-at' }, when(c.at)), said(c)))),
+      hb.checkpoints.length > 4 && h('button', { class: 'secondary small', type: 'button', onclick: () => { heartAll = !heartAll; redraw() } }, icon(heartAll ? 'previous' : 'plus'), heartAll ? 'Show fewer' : `Show all ${hb.checkpoints.length}`)),
+    hb.preferences.length > 0 && card('hb-learned', 'learned', 'What it has learned', h('ul', { class: 'nt-list' }, hb.preferences.map(p => h('li', {}, p)))),
+    hb.recentlyClosed?.length > 0 && card('hb-closed', 'done', 'Cleared', h('ul', {}, hb.recentlyClosed.slice(0, 6).map(i => h('li', {}, icon(i.status === 'done' ? 'check' : 'remove'), h('span', {}, i.title))))),
+    card('hb-how', 'info', 'How it works',
+      h('p', {}, 'It checks ', h('strong', {}, times), ' on weekdays: new mail, what you sent, the next two days of your calendar, recent Teams chats and your meetings’ notes. For anything due today, the robot walks over.'),
+      h('p', {}, 'It only reads. It never sends, accepts or deletes anything. What it reads goes to the AI service in your setup file, and only when something is new.')),
+  ].filter(Boolean)
+
+  view.replaceChildren(hero, h('div', { class: 'nt-grid' }, h('div', {}, main), h('div', {}, side)))
   if (hb.running) pollTimer = setTimeout(redraw, 5000)
 }
 
