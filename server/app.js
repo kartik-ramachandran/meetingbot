@@ -47,7 +47,7 @@ import * as heartbeat from './heartbeat.js'
 import * as pa from './pa.js'
 import * as inbox from './inbox.js'
 import { importChat, readImportedChat, removeChat } from './teamschat.js'
-import { LIVE_WORK_HERE, BLOB } from './config.js'
+import { LIVE_WORK_HERE, BLOB, HOSTED, LAUNCHER } from './config.js'
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 
@@ -128,6 +128,8 @@ export async function resume({ port } = {}) {
   for (const rec of await store.active()) {
     if (rec.container && ['joining', 'recording'].includes(rec.status)) watchMeeting(rec)
     if (rec.status === 'summarising') finish(rec.id)
+    // A call it was hearing when the app closed: write up what there is.
+    if (rec.platform === 'here' && ['starting', 'recording'].includes(rec.status)) botGone(rec.id).catch(() => {})
   }
   if (BLOB) startBlobCopies()
 }
@@ -153,7 +155,7 @@ function startBlobCopies() {
 
 /** Bots in meetings, or on their way in, on this machine. */
 async function busyBots() {
-  return (await store.active()).filter(r => ['starting', 'joining', 'recording'].includes(r.status)).length
+  return (await store.active()).filter(r => r.platform !== 'here' && ['starting', 'joining', 'recording'].includes(r.status)).length
 }
 
 // Hosted: a meeting runner says it is alive every 15 seconds.
@@ -353,6 +355,21 @@ async function meetingLog(res, rec) {
   res.end(log || 'No log from Buddy yet.')
 }
 
+/**
+ * Notes on a call from this computer (desktop/listen.js), where Buddy cannot
+ * join: the desktop app hears it, and sends the sound as a bot would. Its
+ * token goes back with it, as there is no bot to hand it to.
+ */
+async function startHere(req, res, user) {
+  if (LAUNCHER !== 'process' || HOSTED) throw fail(404, 'Buddy can only do that in the Windows app.')
+  if ((await store.active()).some(r => r.platform === 'here' && ['starting', 'recording'].includes(r.status))) throw fail(409, 'Buddy is already taking notes on a call.')
+  const title = String((await readJson(req)).title || '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Call on this computer'
+  const rec = await store.create({ url: '', platform: 'here', botName: 'Buddy', avatar: false, talk: false, owner: user.local ? null : user })
+  await store.update(rec.id, { title, status: 'recording', recordingSince: new Date().toISOString() })
+  console.log(`[app]   ${rec.id} — taking notes from this computer`)
+  return send(res, 201, { id: rec.id, token: rec.token, title })
+}
+
 async function stopMeeting(res, rec) {
   // A meeting still waiting for its time is simply called off.
   // A meeting still waiting for its time, or (hosted) for a runner to pick it
@@ -367,6 +384,10 @@ async function stopMeeting(res, rec) {
     throw fail(409, 'Buddy has already left this meeting.')
   }
   await store.update(rec.id, { stopRequested: true })
+  if (rec.platform === 'here') {
+    process.emit('notetaker:here-stop', rec.id)
+    return send(res, 202, store.publicView(await store.get(rec.id)))
+  }
   // Not awaited: the bot leaves cleanly, which can take a while, and the page
   // polls for the result anyway.
   launcher.stop(now).catch(e => console.error(`[app]   ${rec.id} — stop failed: ${e.message}`))
@@ -378,6 +399,7 @@ async function stopMeeting(res, rec) {
  * the link, because the page only ever sees the link with its passcode masked.
  */
 async function retryMeeting(res, rec, port, user) {
+  if (rec.platform === 'here') throw fail(409, 'That was a call on this computer. Start again from the call.')
   await requireBots()
   const again = await store.create({
     url: rec.url, platform: rec.platform, botName: rec.botName, avatar: rec.avatar,
@@ -703,6 +725,7 @@ export async function handleApp(req, res, { port }) {
     return res.end(audio)
   }
 
+  if (pathname === '/api/app/meetings/here' && req.method === 'POST') return startHere(req, res, user)
   if (pathname === '/api/app/meetings') {
     if (req.method === 'GET') return send(res, 200, (await store.list({ ownerId: user.local ? null : user.id })).map(store.publicView))
     if (req.method === 'POST') return sendMeeting(req, res, port, user)

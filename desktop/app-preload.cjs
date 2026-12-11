@@ -5,7 +5,9 @@ contextBridge.exposeInMainWorld('desktopCompanion', {
     now: () => ipcRenderer.invoke('calls:now'),
     check: () => ipcRenderer.invoke('calls:check'),
     dismiss: id => ipcRenderer.invoke('calls:dismiss', id),
-    onChange: f => ipcRenderer.on('calls:changed', (_, list) => f(list)),
+    listen: call => ipcRenderer.invoke('calls:listen', call),
+    stop: () => ipcRenderer.invoke('calls:stop'),
+    onChange: f => ipcRenderer.on('calls:changed', (_, now) => f(now)),
     onCheck: f => ipcRenderer.on('calls:please-check', () => f()),
   },
 })

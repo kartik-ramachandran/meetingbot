@@ -9,7 +9,10 @@ const PLATFORMS = {
   google: { name: 'Google Meet', short: 'Meet', icon: 'meet' },
   microsoft: { name: 'Microsoft Teams', short: 'Teams', icon: 'teams' },
   zoom: { name: 'Zoom', short: 'Zoom', icon: 'zoom' },
+  here: { name: 'Call on this computer', short: 'Call', icon: 'call' },
 }
+/** What a meeting is called: its place, or for a call heard from here, its name. */
+const nameOf = m => m.title || PLATFORMS[m.platform]?.name || 'Meeting'
 
 // Plain-language status: what it means, what (if anything) the user should do.
 const STATUS = {
@@ -253,10 +256,46 @@ async function joinCall(call, send, button) {
   } catch (e) { toast(e.message); button.disabled = false }
 }
 
+/** What to say before Buddy listens in from here, and the box to tick. */
+function beforeListening(call, back) {
+  const title = call?.pick?.title || call?.title || (call?.platform ? `${call.name} call` : '')
+  const sure = h('input', { type: 'checkbox' })
+  const start = h('button', { class: 'call-yes', type: 'button', disabled: true }, icon('recording'), 'Start taking notes')
+  sure.addEventListener('change', () => { start.disabled = !sure.checked })
+  start.addEventListener('click', async () => {
+    start.disabled = true
+    try { await window.desktopCompanion.calls.listen({ title, name: call?.name }) }
+    catch (e) { toast(e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '')); start.disabled = !sure.checked }
+  })
+  const say = 'Hi, I’d like Buddy to record this call and take notes for me. Is everyone OK with that?'
+  return h('section', { class: 'call asking', 'aria-label': 'Take notes from this computer' },
+    h('span', { class: 'call-sign' }, icon('waveform')),
+    h('div', { class: 'call-main' }, h('strong', {}, 'Take notes from this computer'),
+      h('p', {}, 'I’ll record your microphone and what this computer plays, then write it up. Nobody else on the call can see that I am, so ask them first. I hear you even when you’re muted in the call.'),
+      h('label', { class: 'check call-sure' }, sure, h('span', {}, 'Everyone on the call knows, and is OK with it')),
+      h('button', { class: 'call-other', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(say); toast('Copied. Paste it in the call’s chat.') } catch { toast(say) } } }, icon('copy'), 'Copy a message to ask them')),
+    h('div', { class: 'call-acts' }, start, h('button', { class: 'call-no', type: 'button', onclick: back }, 'Back')))
+}
+
+/** Taking notes of a call from here, now. */
+function hereCard(now) {
+  const time = h('span', { class: 'call-time' })
+  const tick = () => { const s = Math.max(0, Math.round((Date.now() - Date.parse(now.startedAt)) / 1000)); time.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
+  tick()
+  const timer = setInterval(() => (time.isConnected ? tick() : clearInterval(timer)), 1000)
+  const deaf = Date.now() - Date.parse(now.startedAt) > 60_000 && !now.heard.others
+  return h('section', { class: 'call here', 'aria-label': 'Taking notes' },
+    h('span', { class: 'call-sign' }, icon('recording')),
+    h('div', { class: 'call-main' }, h('strong', {}, now.stopping ? 'Finishing off' : 'Taking notes on your call ', !now.stopping && time),
+      h('p', {}, now.stopping ? 'Writing up what I heard…' : [now.title ? `“${now.title}”. ` : '', h('a', { href: `#/meetings/${now.id}` }, 'See what I’ve heard')]),
+      deaf && !now.stopping && h('p', { class: 'call-deaf' }, 'I haven’t heard the others yet. If they’re talking, check the call is using your Windows default speaker or headset.')),
+    h('div', { class: 'call-acts' }, !now.stopping && h('button', { class: 'call-stop', type: 'button', onclick: e => { e.currentTarget.disabled = true; window.desktopCompanion.calls.stop(); location.hash = `#/meetings/${now.id}` } }, icon('stop'), 'Stop and write the notes')))
+}
+
 function callCard(call) {
-  const where = call?.platform ? `${/^[AEIOU]/.test(call.name) ? 'an' : 'a'} ${call.name} call` : 'a call'
+  const where = call?.platform ? `a ${call.name} call` : 'a call'
   const close = h('button', { class: 'call-no', type: 'button' }, call ? 'Not now' : 'Close')
-  close.addEventListener('click', () => { if (call) window.desktopCompanion.calls.dismiss(call.id); showCalls(callsShown.filter(c => c !== call)) })
+  close.addEventListener('click', () => { if (call) window.desktopCompanion.calls.dismiss(call.id); drawCalls({ ...callsShown, calls: callsShown.calls.filter(c => c !== call) }) })
   const known = call?.pick || call?.link
   const join = known && !call.going && h('button', { class: 'call-yes', type: 'button' }, icon('robot'), 'Join and take notes')
   if (join) join.addEventListener('click', () => joinCall(call, call.pick ? { key: call.pick.key } : { url: call.link }, join))
@@ -265,32 +304,35 @@ function callCard(call) {
     b.addEventListener('click', () => joinCall(call, { key: o.key }, b))
     return b
   })
-  // No idea which meeting it is: its link is the way in.
-  const link = !known && !call?.going && h('input', { type: 'url', placeholder: 'Paste the call’s link', 'aria-label': 'The call’s link', autocomplete: 'off' })
-  const go = link && h('button', { class: 'call-yes', type: 'submit' }, icon('robot'), 'Join')
+  // No link, as in a one-to-one: notes can be taken from here instead.
+  const fromHere = !call?.going && h('button', { class: known ? 'call-no' : 'call-yes', type: 'button' }, icon('waveform'), 'Take notes from here')
+  const link = !known && !call?.going && h('input', { type: 'url', placeholder: 'Or paste the call’s link, and I’ll join it', 'aria-label': 'The call’s link', autocomplete: 'off' })
+  const go = link && h('button', { class: 'call-other', type: 'submit' }, 'Join')
   const form = link && h('form', { class: 'call-link', novalidate: true }, link, go)
   form && form.addEventListener('submit', e => { e.preventDefault(); if (link.value.trim()) joinCall(call, { url: link.value.trim() }, go); else link.focus() })
-  return h('section', { class: `call${call?.going ? ' going' : ''}`, 'aria-label': 'Call in progress' },
+  const card = h('section', { class: `call${call?.going ? ' going' : ''}`, 'aria-label': 'Call in progress' },
     h('span', { class: 'call-sign' }, icon('call')),
     h('div', { class: 'call-main' },
       h('strong', {}, !call ? 'I can’t see a call on this computer' : `You’re on ${where}`),
-      h('p', {}, !call ? 'If you’re on one, paste its link and I’ll join it.'
+      h('p', {}, !call ? 'On one anyway? I can take notes from here, or join it if it has a link.'
         : call.going ? 'Buddy is already on its way, or in it.'
           : call.pick ? ['It looks like ', h('b', {}, `“${call.pick.title}”`), '. Want me to join and take notes?']
             : call.link ? 'Want me to join and take notes?'
-              : others.length ? 'Want me to join? Tell me which meeting it is, or paste its link.'
-                : call.platform === 'microsoft' ? ['Want me to join? Paste its link: in the call, ', ...trail('People → Share invite → Copy meeting link'), '. I can’t join a one-to-one call without one.']
-                  : 'Want me to join? Copy the invite link from the call and paste it here.'),
+              : others.length ? 'Want notes? Tell me which meeting it is, or I can take them from here.'
+                : 'Want notes? It isn’t in your calendar, so I can take them from here. No link needed.'),
       others.length > 0 && h('div', { class: 'call-others' }, call.pick ? h('span', {}, 'Or is it:') : null, others),
       form),
-    h('div', { class: 'call-acts' }, join, close))
+    h('div', { class: 'call-acts' }, join, fromHere, close))
+  if (fromHere) fromHere.addEventListener('click', () => { const ask = beforeListening(call, () => ask.replaceWith(card)); card.replaceWith(ask); ask.querySelector('input').focus() })
+  return card
 }
 
-let callsShown = []
-function showCalls(list) {
-  callsShown = list
-  callBox.replaceChildren(...list.map(callCard))
+let callsShown = { calls: [], here: null }
+function drawCalls(now) {
+  callsShown = now
+  callBox.replaceChildren(...(now.here ? [hereCard(now.here)] : now.calls.map(callCard)))
 }
+const showCalls = list => drawCalls({ ...callsShown, calls: list })
 /** The button: look now. Says so if there is nothing to see. */
 async function checkForCalls(button) {
   const was = button && [...button.childNodes]
@@ -304,9 +346,12 @@ async function checkForCalls(button) {
 }
 if (canSeeCalls) {
   // What is being typed or chosen there stays, unless the calls have changed.
-  window.desktopCompanion.calls.onChange(list => { if (JSON.stringify(list) !== JSON.stringify(callsShown) && !(callsShown.includes(null) && !list.length)) showCalls(list) })
+  window.desktopCompanion.calls.onChange(now => {
+    const looked = callsShown.calls.includes(null) && !now.calls.length && !now.here && !callsShown.here
+    if (JSON.stringify(now) !== JSON.stringify(callsShown) && !looked) drawCalls(now)
+  })
   window.desktopCompanion.calls.onCheck(() => checkForCalls())
-  window.desktopCompanion.calls.now().then(showCalls).catch(() => {})
+  window.desktopCompanion.calls.now().then(drawCalls).catch(() => {})
 }
 
 async function refreshNotices() {
@@ -680,8 +725,8 @@ function meetingRow(m) {
     h('a', { class: 'item', href: `#/meetings/${m.id}` },
       h('span', { class: `plat ${m.platform}`, 'aria-hidden': 'true' }, icon(p.icon || 'meetings')),
       h('span', { class: 'item-main' },
-        h('span', { class: 'item-title' }, `${p.name} · ${when(m.createdAt)}`),
-        h('span', { class: 'item-sub' }, m.status === 'scheduled' ? ` Joins ${when(m.joinAt)} · ${host}` : ` ${host}${m.talk === false ? ' · notes only' : ''}`)),
+        h('span', { class: 'item-title' }, `${nameOf(m)} · ${when(m.createdAt)}`),
+        h('span', { class: 'item-sub' }, m.platform === 'here' ? ' From this computer' : m.status === 'scheduled' ? ` Joins ${when(m.joinAt)} · ${host}` : ` ${host}${m.talk === false ? ' · notes only' : ''}`)),
       pill(m)))
 }
 
@@ -725,7 +770,7 @@ function homeHero() {
       h('h1', { id: 'welcome-title' }, 'Be present.', h('br'), h('span', {}, 'We’ll take notes.')),
       h('p', {}, 'For the ideas worth remembering. An AI companion that joins your meetings and turns the conversation into clear notes.'),
       h('div', { class: 'platform-strip' }, h('span', {}, 'AT HOME ON'),
-        ...Object.values(PLATFORMS).map(p => h('span', { class: 'platform-label' }, icon(p.icon), p.short)))),
+        ...Object.values(PLATFORMS).filter(p => p.icon !== 'call').map(p => h('span', { class: 'platform-label' }, icon(p.icon), p.short)))),
     h('div', { class: 'companion-scene', 'aria-hidden': 'true' },
       h('div', { class: 'scene-grid' }), h('div', { class: 'orbit orbit-one' }), h('div', { class: 'orbit orbit-two' }),
       h('span', { class: 'scene-label' }, 'YOUR AI COMPANION'),
@@ -742,12 +787,13 @@ function homeHero() {
 let selectedTab = 'notes'
 
 function statusCard(m) {
-  const s = statusOf(m)
+  const here = m.platform === 'here'
+  const s = here && m.status === 'recording' ? { ...STATUS.recording, guide: 'Buddy is taking notes from this computer. What’s said appears below every half a minute or so.' } : statusOf(m)
   const card = h('section', { class: 'card', 'aria-live': 'polite' })
 
   card.append(h('div', { class: 'status-line' }, h('h2', {}, icon(m.status in STATUS ? m.status : 'info'), s.label)))
 
-  if (s.step >= 0) {
+  if (s.step >= 0 && !here) {
     card.append(h('ol', { class: 'steps', 'aria-label': 'Progress' },
       STEPS.map((label, i) => {
         const cls = i < s.step ? 'done' : i === s.step ? 'now' : ''
@@ -772,7 +818,7 @@ function statusCard(m) {
   }
   if (m.status === 'recording') {
     card.append(h('p', { class: 'muted' }, `Recording for ${duration(m.recordingSince)}.`))
-    card.append(h('p', { class: 'tip' },
+    if (!here) card.append(h('p', { class: 'tip' },
       icon('tip'), h('strong', {}, ' Tip: '),
       m.talk
         ? `talk to it by name: “${m.botName}, what did we decide about…?” or “${m.botName}, action item for Sam: …”. It answers out loud and adds notes here.`
@@ -786,7 +832,7 @@ function statusCard(m) {
   if (m.status === 'failed') {
     card.append(h('div', { class: 'alert bad' }, m.error || 'Buddy stopped without saying why.'))
     // Let down at the door: that already says why.
-    if (!m.notLetIn) card.append(h('p', {}, 'Common reasons:'),
+    if (!m.notLetIn && !here) card.append(h('p', {}, 'Common reasons:'),
       h('ul', {},
         h('li', {}, 'Nobody let it in from the lobby within about 5 minutes.'),
         h('li', {}, 'The meeting doesn’t allow guests, or needs a passcode.'),
@@ -795,18 +841,18 @@ function statusCard(m) {
 
   const actions = h('div', { class: 'row' })
   if (['starting', 'joining', 'recording'].includes(m.status)) {
-    const stop = h('button', { class: 'danger', type: 'button' }, icon('stop'), m.stopRequested ? 'Leaving…' : 'Stop and leave meeting')
+    const stop = h('button', { class: 'danger', type: 'button' }, icon('stop'), m.stopRequested ? (here ? 'Stopping…' : 'Leaving…') : here ? 'Stop and write the notes' : 'Stop and leave meeting')
     if (m.stopRequested) stop.disabled = true
     stop.addEventListener('click', async () => {
-      if (!confirm('Make Buddy leave the meeting now? It will write notes from what it has recorded so far.')) return
+      if (!here && !confirm('Make Buddy leave the meeting now? It will write notes from what it has recorded so far.')) return
       stop.disabled = true
-      stop.textContent = 'Leaving…'
+      stop.textContent = here ? 'Stopping…' : 'Leaving…'
       try { await api(`/api/app/meetings/${m.id}/stop`, { method: 'POST' }) } catch (e) { alert(e.message) }
       route()
     })
     actions.append(stop)
   }
-  if (m.status === 'failed' || m.status === 'cancelled') {
+  if (!here && (m.status === 'failed' || m.status === 'cancelled')) {
     const again = h('button', { class: 'primary', type: 'button' }, icon('retry'), 'Try again')
     again.addEventListener('click', async () => {
       again.disabled = true
@@ -1151,8 +1197,8 @@ async function renderMeeting(id, token, first) {
   const hasContent = m.segments > 0 || m.transcript || m.summary || ACTIVE.has(m.status)
   view.replaceChildren(...[
     h('a', { class: 'back', href: '#/' }, icon('back'), 'All meetings'),
-    h('h1', { class: 'meeting-title' }, h('span', { class: `plat ${m.platform}` }, icon(p.icon || 'meetings')), p.name),
-    h('p', { class: 'muted' }, when(m.createdAt)),
+    h('h1', { class: 'meeting-title' }, h('span', { class: `plat ${m.platform}` }, icon(p.icon || 'meetings')), nameOf(m)),
+    h('p', { class: 'muted' }, when(m.createdAt), m.platform === 'here' ? ' · from this computer' : ''),
     statusCard(m),
     hasContent && contentCard(m),
     detailsCard(m),
@@ -1160,7 +1206,7 @@ async function renderMeeting(id, token, first) {
   if (openDetails) view.querySelector('details').open = true
   const t = view.querySelector('.transcript')
   if (t) t.scrollTop = pinnedToBottom && m.status === 'recording' ? t.scrollHeight : (scroll ?? 0)
-  if (first) document.title = `${p.name} · Buddy`
+  if (first) document.title = `${nameOf(m)} · Buddy`
 
   if (ACTIVE.has(m.status)) schedule(() => renderMeeting(id, token, false), 4000)
 }
@@ -2196,7 +2242,8 @@ async function renderHelp(token) {
       ),
       bullets(
         h('span', {}, h('strong', {}, 'Talk back. '), 'On: it says hello, and answers out loud when someone says its name (“Buddy, note that Priya sends the deck by Friday”). Off: it listens and takes notes without speaking, best for meetings you won’t be in yourself, and cheaper.'),
-        desktop && h('span', {}, h('strong', {}, 'On a call already? '), 'When you’re on a Teams, Meet or Zoom call on this computer, Buddy asks whether to join, with a Windows notification and a bar at the top of this window. ', h('strong', {}, 'Check for calls in progress'), ', on Meetings and in the tray menu, looks straight away. If the call is in your calendar it knows the link; if not, paste it. Buddy can’t join a one-to-one call that has no link. To tell, it asks Windows which app is using the microphone and reads the titles of call windows: it doesn’t listen, and none of it leaves this computer. Turn it off in the tray menu, under Alerts.'),
+        desktop && h('span', {}, h('strong', {}, 'On a call already? '), 'When you’re on a Teams, Meet or Zoom call on this computer, Buddy asks whether to join, with a Windows notification and a bar at the top of this window. ', h('strong', {}, 'Check for calls in progress'), ', on Meetings and in the tray menu, looks straight away. If the call is in your calendar it knows the link; if not, paste it. To tell, it asks Windows which app is using the microphone and reads the titles of call windows: it doesn’t listen, and none of it leaves this computer. Turn it off in the tray menu, under Alerts.'),
+        desktop && h('span', {}, h('strong', {}, 'Calls with no link. '), 'For a one-to-one, or a call someone just started, press ', h('strong', {}, 'Take notes from here'), '. Buddy records your microphone and what this computer plays, and writes it up like any meeting, with what was said marked You or Others. Nobody else on the call can see that, so ask them first. It hears you even when you’re muted in the call, and stops when the call ends or you press Stop.'),
         h('span', {}, h('strong', {}, 'Several meetings. '), 'Use ', h('strong', {}, 'Add another meeting'), ' to send Buddy to more than one at once.'),
       )),
 

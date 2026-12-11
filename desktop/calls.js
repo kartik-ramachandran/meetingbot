@@ -58,7 +58,7 @@ export function matchCalls(calls, { on = [], meetings = [], now = Date.now() } =
     const same = name && joinable.find(e => { const t = plain(e.title); return t && (t === name || (Math.min(t.length, name.length) > 5 && (t.includes(name) || name.includes(t)))) })
     // Titled something else, it is another call; untitled, the only meeting on now is a fair guess.
     const pick = call.link ? null : same || (!name && joinable.length === 1 ? joinable[0] : null)
-    const going = meetings.some(m => (!call.platform || m.platform === call.platform) && (['starting', 'joining', 'recording'].includes(m.status) || (m.status === 'scheduled' && Math.abs(Date.parse(m.joinAt) - now) < 10 * 60_000)))
+    const going = meetings.some(m => (!call.platform || m.platform === call.platform || m.platform === 'here') && (['starting', 'joining', 'recording'].includes(m.status) || (m.status === 'scheduled' && Math.abs(Date.parse(m.joinAt) - now) < 10 * 60_000)))
     const brief = e => ({ key: e.key, title: e.title })
     return { ...call, pick: pick ? brief(pick) : null, options: call.link ? [] : joinable.filter(e => e !== pick).map(brief), going }
   })
@@ -94,6 +94,8 @@ export function createCallWatch({ look, ask, asking = () => true, changed = () =
 
   return {
     waiting,
+    /** Whether a call in this app is going on, as far as it can tell. */
+    has: name => [...known.values()].some(k => k.call.name === name),
     async tick() {
       if (looking) return
       looking = see().catch(() => {})

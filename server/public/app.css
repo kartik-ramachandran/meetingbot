@@ -1121,3 +1121,10 @@ main:has(.cal), main:has(.side) { max-width: 1240px; }
 .add-row { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 @media (max-width: 720px) { .call { grid-template-columns: auto 1fr; } .call-acts { grid-column: 1 / -1; flex-wrap: wrap; } }
 @media (prefers-reduced-motion: reduce) { .call, .call:not(.going) .call-sign { animation: none; } }
+
+.call.here { background: radial-gradient(360px 180px at 92% -20%, #e5533d33, transparent 70%), linear-gradient(120deg, #1d1512, #3a241d 60%, #57352a); } .call.here .call-sign { background: #e5533d; color: #fff; } .call.here .call-sign { animation-name: call-ring-red; }
+@keyframes call-ring-red { 0% { box-shadow: 0 0 0 0 #e5533d80; } 70%, 100% { box-shadow: 0 0 0 16px #e5533d00; } }
+.call.here p { color: #ecdcd5; } .call a { color: #fff; font-weight: 600; text-underline-offset: 3px; } .call .call-stop { background: #fff; color: #7a2213; } .call .call-stop:hover { background: #ffece8; } .call-time { font-variant-numeric: tabular-nums; opacity: .85; font-weight: 500; } .call p.call-deaf { color: #ffd9a8; }
+.call .call-sure { margin: 14px 0 12px; color: #fff; font-size: 14px; cursor: pointer; } .call .call-sure span { font-weight: 500; } .call.asking .call-sign { animation: none; } .call .call-yes:disabled { background: #d4eb8c80; }
+.call.here .call-sign .icon { width: 24px; height: 24px; }
+@media (prefers-reduced-motion: reduce) { .call.here .call-sign { animation: none; } }

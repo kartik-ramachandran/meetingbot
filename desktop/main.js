@@ -21,6 +21,7 @@ import { format } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createCompanion } from './companion.js'
 import { callsIn, matchCalls, createCallWatch } from './calls.js'
+import { createListener } from './listen.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.NOTETAKER_PORT || 47200)
@@ -100,7 +101,9 @@ const icon = () => nativeImage.createFromPath(path.join(here, 'assets', 'icon.pn
 // own window. See calls.js.
 
 const CALLS_EXE = path.join(app.isPackaged ? resources : path.join(here, 'stage'), 'native', 'calls.exe')
-let callWatch = null
+let callWatch = null, listener = null
+const callsNow = () => ({ calls: callWatch?.waiting() || [], here: listener?.now() || null })
+const tellCalls = () => { win?.webContents.send('calls:changed', callsNow()); updateTray() }
 
 /** Which apps are using the microphone, and the windows calls happen in. */
 const onTheMic = () => new Promise((resolve, reject) => {
@@ -118,13 +121,19 @@ async function lookForCalls() {
 }
 
 function watchCalls(notify) {
+  let awakeHere = null
+  listener = createListener({ home: URL_HOME, callGone: app => Boolean(callWatch) && !callWatch.has(app), changed: () => {
+    if (listener.now() && awakeHere === null) awakeHere = powerSaveBlocker.start('prevent-app-suspension')
+    if (!listener.now() && awakeHere !== null) { powerSaveBlocker.stop(awakeHere); awakeHere = null }
+    tellCalls()
+  } })
   if (process.platform !== 'win32' || !existsSync(CALLS_EXE)) return
   callWatch = createCallWatch({
     look: lookForCalls,
     asking: () => companion.askingAboutCalls(),
     // Nothing about what the call is: a screen may be shared.
     ask: call => notify({ title: call.platform ? `You’re on a ${call.name} call` : 'You’re on a call', text: 'Want Buddy to join and take notes? Click to choose.', silent: true, click: showWindow }),
-    changed: list => win?.webContents.send('calls:changed', list),
+    changed: tellCalls,
   })
   setInterval(() => void callWatch.tick(), 15_000)
 }
@@ -138,7 +147,8 @@ function checkCalls() {
 }
 
 // Only Buddy's own page may ask.
-for (const [name, work] of Object.entries({ now: () => callWatch?.waiting() || [], check: () => (callWatch ? callWatch.check() : null), dismiss: id => callWatch?.dismiss(String(id)) })) {
+for (const [name, work] of Object.entries({ now: callsNow, check: () => (callWatch ? callWatch.check() : null), dismiss: id => callWatch?.dismiss(String(id)), stop: () => { void listener?.stop() },
+  listen: call => listener.start({ title: String(call?.title || '').slice(0, 120), app: call?.name ? String(call.name) : null }) })) {
   ipcMain.handle(`calls:${name}`, (event, value) => {
     if (event.senderFrame !== event.sender.mainFrame || !event.senderFrame.url.startsWith(URL_HOME)) throw new Error('Not available here.')
     return work(value)
@@ -222,8 +232,10 @@ function showWindow() {
 
 function updateTray() {
   if (!tray) return
-  tray.setToolTip(bots ? `Buddy: ${bots} in ${bots === 1 ? 'a meeting' : 'meetings'}` : 'Buddy')
+  const noting = listener?.now()
+  tray.setToolTip(noting ? 'Buddy is taking notes on your call' : bots ? `Buddy: ${bots} in ${bots === 1 ? 'a meeting' : 'meetings'}` : 'Buddy')
   tray.setContextMenu(Menu.buildFromTemplate(withTicks([
+    ...(noting ? [{ label: 'Stop taking notes on this call', icon: menuIcon('stop'), click: () => void listener.stop() }, { type: 'separator' }] : []),
     { label: 'Open Buddy', icon: menuIcon('open'), click: showWindow },
     ...(companion ? [
       { label: 'Talk to Buddy', icon: menuIcon('talk'), accelerator: 'CommandOrControl+Alt+B', click: () => companion.talk() },
@@ -249,6 +261,15 @@ function updateTray() {
 
 /** Quit, after asking the bots in meetings to leave properly. */
 async function quit(force = false) {
+  if (listener?.now() && !force) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning', icon: menuIcon('warning'), title: 'Quit Buddy', message: 'Buddy is taking notes on your call.',
+      detail: 'Quitting stops it now. The notes cover what it has heard, and are written when Buddy is next open.',
+      buttons: ['Stop and quit', 'Keep going'], defaultId: 1, cancelId: 1,
+    })
+    if (response !== 0) return
+  }
+  if (listener?.now()) await Promise.race([listener.stop(), new Promise(r => setTimeout(r, 15_000))])
   if (bots && !force) {
     const { response } = await dialog.showMessageBox(win, {
       type: 'warning', icon: menuIcon('warning'), title: 'Quit Buddy',
