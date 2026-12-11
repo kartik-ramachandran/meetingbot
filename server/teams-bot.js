@@ -154,7 +154,7 @@ async function graphGet(tenant, resource, { raw = false } = {}) {
 
 // --- What Buddy remembers about each chat --------------------------------------
 
-const STATE_FILE = env.TEAMS_STATE_FILE || path.join(path.dirname(path.resolve(store.OUT)), 'teams.json')
+const STATE_FILE = env.TEAMS_STATE_FILE || path.join(store.HOME, 'teams.json')
 let state = null
 
 function conversations() {

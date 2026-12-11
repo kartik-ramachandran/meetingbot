@@ -14,7 +14,7 @@ import * as store from './store.js'
 import { LAUNCHER, HOSTED } from './config.js'
 import { BOT_DIR } from './launcher-process.js'
 
-const PROFILE = process.env.BROWSER_PROFILE || path.join(path.dirname(path.resolve(store.OUT)), 'browser')
+const PROFILE = process.env.BROWSER_PROFILE || path.join(store.HOME, 'browser')
 const READER = path.join(BOT_DIR, 'src', 'browse.js')
 const READ_TIMEOUT_MS = 120_000
 const SECRET = /KEY|SECRET|PASSWORD|TOKEN|DATABASE_URL|CONNECTION_STRING|CLIENT_ID/i

@@ -36,6 +36,7 @@ import * as files from './files.js'
 import * as launcher from './launcher.js'
 import { setup, catalog, summaryProvider } from './providers.js'
 import { visionProvider } from './vision.js'
+import * as storage from './storage.js'
 import * as settings from './settings.js'
 import { finish, botGone, readScreens, readMeetingChat, readTranscriptWithReplies, readTranscript, readTranscriptTurns, readSummary, readAttendees, readRequested, readConversation, prepareGreeting } from './pipeline.js'
 import { VOICES, voiceProviders, voiceFor, listVoices, synthesize } from './tts.js'
@@ -268,6 +269,7 @@ async function sendBuddy(body, port, user) {
 }
 
 async function requireBots() {
+  if (storage.busy()) throw fail(503, 'Buddy is moving its meetings to another folder. Try again in a moment.')
   const ready = await launcher.readiness()
   if (ready.launcher === 'queue') {
     if (!ready.dockerRunning) throw fail(503, 'Buddy service can’t be reached right now. Try again in a minute.')
@@ -499,6 +501,8 @@ async function fullCatalog() {
     readScreens: s.readScreens !== false,
     // Which service looks at pictures (Help says where they go).
     vision: await visionProvider(),
+    // Where meetings are kept, when this computer's own disk holds them.
+    storage: await storage.info(),
     cost: estimate({
       transcription: services.transcription.using,
       summary: services.summary.using,
@@ -664,6 +668,14 @@ export async function handleApp(req, res, { port }) {
       if (!user.admin) throw fail(403, 'Only an admin can change these settings.')
       return saveSettings(req, res)
     }
+  }
+
+  if (pathname === '/api/app/storage' && req.method === 'PUT') {
+    if (!user.admin) throw fail(403, 'Only an admin can change where meetings are kept.')
+    const { folder } = await readJson(req)
+    const running = (await store.list({ ownerId: null })).filter(r => ['starting', 'joining', 'recording', 'summarising'].includes(r.status))
+    try { return send(res, 200, await storage.moveTo(folder, { running })) }
+    catch (e) { throw fail(e.status || 500, e.message) }
   }
 
   if (pathname === '/api/app/voices' && req.method === 'GET') {

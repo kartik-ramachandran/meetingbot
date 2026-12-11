@@ -12,7 +12,7 @@ import { HOSTED } from './config.js'
 import { claudeCliAvailable } from './providers.js'
 import { readMail, saveDraft } from './mail.js'
 
-const FILE = process.env.INBOX_FILE || path.join(path.dirname(path.resolve(store.OUT)), 'inbox.json')
+const FILE = process.env.INBOX_FILE || path.join(store.HOME, 'inbox.json')
 const EVERY_MS = 3 * 3600_000
 const AFTER_TROUBLE_MS = 30 * 60_000
 const fail = (status, message) => Object.assign(new Error(message), { status })

@@ -33,7 +33,7 @@ const REFLECTION = /^\d{1,2}:\d{2}$/.test(env.HEARTBEAT_REFLECTION || '') ? env.
 const CATCH_UP_MS = 2 * 3600_000
 // Even with nothing new, the AI looks again this often, for meetings coming up.
 const RETHINK_MS = 3 * 3600_000
-const STATE_FILE = env.HEARTBEAT_FILE || path.join(path.dirname(path.resolve(store.OUT)), 'heartbeat.json')
+const STATE_FILE = env.HEARTBEAT_FILE || path.join(store.HOME, 'heartbeat.json')
 
 // --- What it remembers, per person ---------------------------------------------
 

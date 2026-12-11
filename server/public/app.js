@@ -1737,11 +1737,82 @@ function drawSettings(s, token) {
           info('If the chosen service is down or its login has expired when a meeting ends, the notes are written by the next service that is set up instead of not at all. No extra cost unless the first one fails.', 'the backup setting'),
           h('div', { class: 'hint' }, 'So a meeting still gets notes if, say, a login has expired.'))))],
       ['voice', 'Talking back', 'voice', voiceSection(s.voice, token, errorBox)],
+      ...(s.storage ? [['storage', 'Where meetings are kept', 'folder', storageCard(s.storage, token, errorBox)]] : []),
       ['connections', 'Connections', 'connect', connectionsPanel()],
       ['cost', 'What it costs', 'cost', costCard(s, token, errorBox)],
     ]),
     h('p', { class: 'muted keys-note' }, icon('lock'), 'Keys and passwords for these services are kept on the server, not here. To set up another service, ask whoever runs this app.'),
   )
+}
+
+const sizeOf = b => b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : b < 1e9 ? `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB` : `${(b / 1e9).toFixed(1)} GB`
+const countOf = n => `${n} meeting${n === 1 ? '' : 's'}`
+
+/** Settings → Where meetings are kept: Buddy's own folder, a cloud folder on this computer, or any other. */
+function storageCard(st, token, errorBox) {
+  const desk = window.desktopCompanion
+  const status = h('p', { class: 'store-status', role: 'status', 'aria-live': 'polite' })
+  const buttons = []
+  const card = h('section', { class: 'card store-card' })
+
+  async function move(folder, label) {
+    if (!confirm(`Move ${countOf(st.meetings)} (${sizeOf(st.bytes)}) to ${label}?\n\n${folder}\n\nEverything goes: the audio, transcripts, notes and pictures. Buddy copies each meeting, checks the copy, then removes the original.`)) return
+    for (const b of buttons) b.disabled = true
+    card.classList.add('is-moving')
+    status.replaceChildren(icon('moving'), `Moving ${countOf(st.meetings)} to ${label}…`)
+    try {
+      const next = await api('/api/app/storage', { method: 'PUT', body: JSON.stringify({ folder }) })
+      if (token !== renderToken) return
+      const fresh = storageCard(next, token, errorBox)
+      card.replaceWith(fresh)
+      toast(`Your meetings are in ${next.label} now`)
+      window.Look?.burst(fresh.querySelector('.store-big'), 40)
+    } catch (e) {
+      errorBox.replaceChildren(e.message)
+      card.classList.remove('is-moving')
+      status.replaceChildren()
+      for (const b of buttons) b.disabled = b.dataset.current === 'true'
+    }
+  }
+
+  const place = p => {
+    const b = h('button', { type: 'button', class: 'store-place', 'data-kind': p.kind, 'data-current': String(p.current), disabled: p.current, 'aria-pressed': String(p.current) },
+      h('span', { class: 'store-ico' }, icon(p.kind)),
+      h('span', { class: 'store-name' }, h('strong', {}, p.label), h('span', { class: 'store-path', title: p.folder }, p.folder)),
+      p.current ? h('span', { class: 'pill ok' }, icon('done'), 'In use') : h('span', { class: 'store-go' }, 'Move here', icon('open')))
+    b.addEventListener('click', () => move(p.folder, p.label))
+    buttons.push(b)
+    return b
+  }
+  const other = desk?.pickFolder && h('button', { type: 'button', class: 'store-place store-other' },
+    h('span', { class: 'store-ico' }, icon('folder')),
+    h('span', { class: 'store-name' }, h('strong', {}, 'Another folder…'), h('span', { class: 'store-path' }, 'Anywhere on this computer, a network drive or another synced folder')),
+    h('span', { class: 'store-go' }, 'Choose', icon('open')))
+  other?.addEventListener('click', async () => {
+    const folder = await desk.pickFolder(st.folder).catch(() => null)
+    if (folder) move(folder, folder.split(/[\\/]/).filter(Boolean).pop() || folder)
+  })
+  if (other) buttons.push(other)
+  const open = desk?.openFolder && h('button', { type: 'button', class: 'secondary small' }, icon('folder'), 'Open folder')
+  open?.addEventListener('click', () => desk.openFolder())
+
+  card.append(...[
+    h('h2', {}, icon('folder'), 'Where meetings are kept'),
+    st.missing && h('div', { class: 'alert warn' }, h('strong', {}, `Buddy can’t reach ${st.missing}. `),
+      'Meetings since then are on this computer. When that folder is back, choose it below to bring them together.'),
+    h('div', { class: 'store-now', 'data-kind': st.kind },
+      h('span', { class: 'store-big' }, icon(st.kind)),
+      h('div', {}, h('span', { class: 'store-kicker' }, 'Your meetings are in'), h('h3', {}, st.label),
+        h('code', { class: 'store-path' }, st.folder),
+        h('p', { class: 'store-stats' }, `${countOf(st.meetings)} · ${sizeOf(st.bytes)}`)),
+      open),
+    h('p', {}, 'Each meeting keeps everything together in one folder: the audio, transcript, notes and pictures. ',
+      'Put them in OneDrive, Dropbox or Google Drive and that app backs them up, so you can read your notes on any device.'),
+    h('div', { class: 'store-places' }, st.places.map(place), other),
+    status,
+    h('p', { class: 'hint' }, 'Not while Buddy is in a meeting. Buddy’s own settings stay on this computer.'),
+  ].filter(Boolean))
+  return card
 }
 
 /** Settings → Voice: whether the bot answers out loud, and in whose voice. */
@@ -2831,6 +2902,7 @@ async function renderHelp(token) {
         h('span', {}, h('strong', {}, 'One Buddy per meeting: '), 'sending Buddy to a meeting it’s already in opens that one instead.'),
         h('span', {}, h('strong', {}, 'Connections: '), 'places Buddy can look things up for you: your AI gateway, Zapier or any MCP server. Add its address and key, then ask, by talking to the robot: “what’s our refund policy?” It only looks; it never uses anything that could change or send something. It’s for your own questions until you switch on Use it in meetings, as anyone there can ask and everyone hears the answer. What it finds goes to your AI service.'),
         h('span', {}, h('strong', {}, 'In meetings: '), 'whether it reads what’s shared on screen, and whether it asks you to share the notes afterwards.'),
+        h('span', {}, h('strong', {}, 'Where meetings are kept: '), 'Buddy’s own folder, or OneDrive, Dropbox, Google Drive or any folder you choose. Everything moves there, audio included, and the app for that service backs it up.'),
       )),
 
     helpSection('setup', 'key', 'What Buddy needs (for whoever sets it up)',
@@ -2898,7 +2970,7 @@ async function renderHelp(token) {
       h('p', { class: 'hint' }, 'The README in the repository has step-by-step instructions for each service, and a prompt that has an AI agent create the Azure resources for you.')),
 
     helpSection('files', 'folder', 'Where your files are',
-      h('p', {}, 'Each meeting is kept on ', desktop ? 'this computer' : 'the server', ', in ', h('code', {}, desktop ? '%APPDATA%\\Buddy\\recordings' : folder), ', with a folder of its own.', desktop ? [' To open it, right-click Buddy’s icon near the clock and choose ', h('strong', {}, 'Open recordings folder'), '.'] : '', ' Inside:'),
+      h('p', {}, 'Each meeting is kept ', services?.storage && services.storage.kind !== 'computer' ? '' : desktop ? 'on this computer, ' : 'on the server, ', 'in ', h('code', {}, services?.storage?.folder || (desktop ? '%APPDATA%\\Buddy\\recordings' : folder)), ', with a folder of its own.', desktop ? [' To open it, right-click Buddy’s icon near the clock and choose ', h('strong', {}, 'Open recordings folder'), '. To keep them somewhere else, such as OneDrive, Dropbox or Google Drive, see ', h('a', { href: '#/settings' }, 'Settings'), '.'] : '', ' Inside:'),
       bullets(
         h('span', {}, 'the audio, in 25-second pieces'),
         h('span', {}, h('code', {}, 'transcript.txt'), ', ', h('code', {}, 'summary.md'), ' (the notes), and what was said to Buddy (', h('code', {}, 'conversation.jsonl'), ')'),

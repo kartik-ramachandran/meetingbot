@@ -255,6 +255,41 @@ dialog::backdrop, .look::backdrop { background: #06140ecc; backdrop-filter: blur
 .option { border-radius: 22px; padding: 18px 20px; } .option:has(input:checked) { background: #f4ffd9; border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); } .option-title { font-size: 16px; }
 input[type="radio"]:checked::before { background: var(--ink); } input[type="checkbox"]:checked { background: var(--ink); border-color: var(--ink); } input[type="checkbox"]:checked::before { background: var(--lime); }
 .cn-tile:hover { transform: translateY(-6px); box-shadow: var(--lift); background-image: radial-gradient(320px circle at var(--mx, 50%) var(--my, 50%), #d2ff4f4d, transparent 70%); }
+/* Settings → Where meetings are kept */
+.store-now { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 20px; align-items: center; margin: 6px 0 18px; padding: 22px 24px; border-radius: 24px; background: var(--deep); color: #eaf6ea; box-shadow: var(--lift); }
+.store-big { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 20px; background: var(--lime); color: var(--ink); }
+.store-big .icon { width: 34px; height: 34px; }
+.store-kicker { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--mint); }
+.store-now h3 { margin: 2px 0 6px; font-size: 30px; letter-spacing: -.035em; color: #fff; }
+.store-now .store-path { display: block; padding: 0; background: none; color: #b9d4c3; font-size: 13px; overflow-wrap: anywhere; }
+.store-stats { margin: 6px 0 0; font-weight: 650; color: var(--lime); }
+.store-now .secondary { background: #ffffff14; color: #fff; border-color: #ffffff30; }
+.store-places { display: grid; gap: 10px; margin: 16px 0 6px; }
+.store-place { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: center; width: 100%; padding: 14px 18px 14px 14px; border: 1px solid var(--line); border-radius: 20px; background: #fff; color: var(--ink); text-align: left; font: inherit; cursor: pointer; transition: transform .35s var(--spring), border-color .2s, box-shadow .3s var(--glide); }
+.store-place:not(:disabled):hover { transform: translateY(-2px); border-color: var(--ink); box-shadow: var(--lift); }
+.store-place:focus-visible { outline: 3px solid var(--lime); outline-offset: 2px; }
+.store-place:disabled { cursor: default; opacity: 1; } .store-card.is-moving .store-place:disabled { opacity: .55; }
+.store-place[data-current=true] { background: #f4ffd9; border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.store-ico { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 15px; background: var(--brand-soft); color: var(--brand); }
+.store-ico .icon { width: 24px; height: 24px; }
+.store-place[data-kind=onedrive] .store-ico, .store-now[data-kind=onedrive] .store-big { color: #0a64c9; }
+.store-place[data-kind=onedrive] .store-ico { background: #e3efff; }
+.store-place[data-kind=dropbox] .store-ico { background: #e1ecff; color: #0b5cff; }
+.store-place[data-kind=gdrive] .store-ico { background: #fff3d6; color: #b07400; }
+.store-place[data-kind=icloud] .store-ico, .store-place[data-kind=box] .store-ico { background: #e4f3ff; color: #1673c9; }
+.store-other .store-ico { background: transparent; border: 1.5px dashed #a9bbad; }
+.store-name { display: grid; gap: 2px; min-width: 0; }
+.store-name strong { font-size: 15.5px; }
+.store-place .store-path { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.store-go { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; font-size: 13.5px; color: var(--brand); opacity: .7; transition: opacity .2s, gap .3s var(--spring); }
+.store-go .icon { width: 18px; height: 18px; }
+.store-place:not(:disabled):hover .store-go { opacity: 1; gap: 10px; }
+.store-status { display: flex; align-items: center; gap: 10px; min-height: 24px; margin: 8px 0 0; font-weight: 650; }
+.store-status .icon { width: 22px; height: 22px; color: var(--brand); animation: store-up 1.1s var(--glide) infinite; }
+@keyframes store-up { 0% { transform: translateY(4px); opacity: .3; } 50% { opacity: 1; } 100% { transform: translateY(-4px); opacity: .3; } }
+.store-card.is-moving .store-place { opacity: .55; }
+@media (max-width: 640px) { .store-now { grid-template-columns: auto minmax(0, 1fr); } .store-now > .secondary { grid-column: 1 / -1; justify-self: start; } .store-now h3 { font-size: 24px; } .store-go { display: none; } }
+@media (prefers-reduced-motion: reduce) { .store-status .icon { animation: none; } .store-place { transition: none; } }
 .who-does td:first-child { width: 32%; } .who-does .hint { margin: 2px 0 0; } .stays { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 10px; border-radius: 99px; background: var(--lime); color: var(--ink); font-weight: 600; } .stays .icon { width: 18px; height: 18px; }
 .help-section { font-size: 15.5px; } .help-section .hint { font-size: 14px; } .cost { background: radial-gradient(120% 120% at 0 0, #efffb8, #fff 60%); }
 .signin-card { border-radius: 36px; }

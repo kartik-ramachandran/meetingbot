@@ -27,7 +27,7 @@ import { seal, open } from './secrets.js'
 import { publicUrl } from './web.js'
 import { ask } from './summarise.js'
 
-const FILE = process.env.CONNECTIONS_FILE || path.join(path.dirname(path.resolve(store.OUT)), 'connections.json')
+const FILE = process.env.CONNECTIONS_FILE || path.join(store.HOME, 'connections.json')
 const MOST = 10                  // connections
 const MOST_TOOLS = 40            // put to the model at once
 const MOST_CALLS = 5             // for one question

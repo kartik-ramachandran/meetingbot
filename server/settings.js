@@ -30,7 +30,7 @@ if (STORE === 'file') {
 }
 
 export const KEYS = ['transcription', 'summary', 'fallback', 'ollamaModel', 'whisperModel', 'talk', 'voice', 'voices',
-  'realtime', 'realtimeMemory', 'shareBots', 'anthropicModel', 'postNotes', 'readScreens', 'announce']
+  'realtime', 'realtimeMemory', 'shareBots', 'anthropicModel', 'postNotes', 'readScreens', 'announce', 'folder']
 
 export function get() {
   return current

@@ -155,6 +155,20 @@ for (const [name, work] of Object.entries({ now: callsNow, check: () => (callWat
   })
 }
 
+// Settings → Where meetings are kept: Windows' own folder picker.
+ipcMain.handle('folders:pick', async (event, start) => {
+  if (event.senderFrame !== event.sender.mainFrame || !event.senderFrame.url.startsWith(URL_HOME)) throw new Error('Not available here.')
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: 'Where should Buddy keep your meetings?', buttonLabel: 'Keep them here',
+    defaultPath: typeof start === 'string' ? start : undefined, properties: ['openDirectory', 'createDirectory'],
+  })
+  return canceled ? null : filePaths[0]
+})
+ipcMain.handle('folders:open', event => {
+  if (event.senderFrame !== event.sender.mainFrame || !event.senderFrame.url.startsWith(URL_HOME)) throw new Error('Not available here.')
+  return shell.openPath(process.env.OUT_DIR)
+})
+
 /** Ticks and dots in the tray's menu as Phosphor icons rather than Windows' own marks. */
 const withTicks = items => items.map(item => {
   if (item.submenu) return { ...item, submenu: withTicks(item.submenu) }

@@ -16,10 +16,37 @@ import { mkdir, readFile, writeFile, readdir, rm, rename } from 'node:fs/promise
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { mkdirSync } from 'node:fs'
 import { STORE } from './config.js'
 import { seal, open } from './secrets.js'
+import * as settings from './settings.js'
 
-export const OUT = process.env.OUT_DIR || './recordings'
+/** Buddy's own folder for meetings, and Buddy's home: its other files sit beside it. */
+export const DEFAULT_OUT = path.resolve(process.env.OUT_DIR || './recordings')
+export const HOME = path.dirname(DEFAULT_OUT)
+
+/** A folder chosen in Settings that can't be reached now (a drive not there): meetings go in Buddy's own meanwhile. */
+export let unreachable = null
+
+/** Where the meetings are: Buddy's own folder, or the one chosen in Settings (see storage.js). */
+export let OUT = (() => {
+  const chosen = STORE === 'file' ? settings.get().folder : null
+  if (!chosen) return DEFAULT_OUT
+  try { mkdirSync(chosen, { recursive: true }); return chosen } catch (e) {
+    unreachable = chosen
+    console.warn(`[store] can’t reach ${chosen} (${e.code || e.message}); keeping meetings in ${DEFAULT_OUT} for now`)
+    return DEFAULT_OUT
+  }
+})()
+// The tray's Open recordings folder opens wherever they are.
+process.env.OUT_DIR = OUT
+
+/** Keep meetings in another folder from now on (storage.js has moved them there). */
+export function useFolder(dir) {
+  OUT = path.resolve(dir)
+  unreachable = null
+  process.env.OUT_DIR = OUT
+}
 
 /** A bot is still at work, or the server is still working on its output. */
 export const ACTIVE = new Set(['scheduled', 'starting', 'joining', 'recording', 'summarising'])
@@ -202,6 +229,11 @@ function saveFile(rec) {
 
 const fileBackend = {
   async init() {
+    await this.scan()
+    await loadAuthFile()
+  },
+  async scan() {
+    records.clear()
     await mkdir(OUT, { recursive: true })
     for (const entry of await readdir(OUT, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
@@ -215,7 +247,6 @@ const fileBackend = {
         // A folder from a hand-run `docker run` has audio but no record. Leave it.
       }
     }
-    await loadAuthFile()
   },
   async get(id) { return records.get(id) },
   async list({ ownerId }) {
@@ -364,6 +395,13 @@ let ready = null
 export function init() {
   ready ??= backend.init()
   return ready
+}
+
+/** Read the meetings again from where they are now (after storage.js has moved them). */
+export async function reload() {
+  if (STORE !== 'file') return
+  await fileBackend.scan()
+  seen.clear()
 }
 
 // ---------------------------------------------------------------------------

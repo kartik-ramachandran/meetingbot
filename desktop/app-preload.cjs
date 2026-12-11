@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('desktopCompanion', {
   remind: reminder => ipcRenderer.invoke('companion:remind', reminder),
+  pickFolder: start => ipcRenderer.invoke('folders:pick', start),
+  openFolder: () => ipcRenderer.invoke('folders:open'),
   calls: {
     now: () => ipcRenderer.invoke('calls:now'),
     check: () => ipcRenderer.invoke('calls:check'),

@@ -21,7 +21,7 @@ import { ask } from './summarise.js'
 import { claudeCliAvailable } from './providers.js'
 import { suggest, planAhead, dayPlan, freeTimes, takesTime, clock, HOURS } from './planner.js'
 
-const FILE = process.env.PA_FILE || path.join(path.dirname(path.resolve(store.OUT)), 'pa.json')
+const FILE = process.env.PA_FILE || path.join(store.HOME, 'pa.json')
 // A link costs nothing to read again; asking Claude uses that person's account.
 const FRESH_MS = { link: 10 * 60_000, claude: 60 * 60_000, browser: 30 * 60_000 }
 // How far ahead: asking the AI for months would be slow and cost more, so those see five weeks.
