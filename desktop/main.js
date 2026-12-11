@@ -299,7 +299,27 @@ process.on('notetaker:bots', n => {
 app.on('second-instance', showWindow)
 app.on('window-all-closed', () => { /* stay in the tray */ })
 
+// Windows heads a notification with the name of whichever Start menu entry has
+// the app's ID, and with the bare ID if there is none. The installer makes one;
+// run from its folder, Buddy makes its own.
+const APP_ID = 'app.notetaker.desktop'          // the same as build.appId in package.json
+function nameOurselves() {
+  if (process.platform !== 'win32' || !app.isPackaged) return
+  const entry = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Buddy.lnk')
+  let there = null
+  try { there = shell.readShortcutLink(entry) } catch { /* none yet */ }
+  // One that works is left alone, even if it opens another copy.
+  const good = there?.appUserModelId === APP_ID && existsSync(there.target)
+  const made = good || shell.writeShortcutLink(entry, there ? 'replace' : 'create', {
+    target: process.execPath, cwd: path.dirname(process.execPath), icon: process.execPath, iconIndex: 0, description: 'Buddy', appUserModelId: APP_ID,
+  })
+  if (!made) console.warn('[desktop] could not add Buddy to the Start menu')
+  // Without an entry the ID itself is shown, so then it had better read well.
+  app.setAppUserModelId(made ? APP_ID : 'Buddy')
+}
+
 app.whenReady().then(async () => {
+  nameOurselves()
   // On by default, so Buddy joins scheduled meetings even if nobody opened the
   // app. Checked on every start: after a rename or a move, Windows' entry may
   // point at an app that is no longer there.
