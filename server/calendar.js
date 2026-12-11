@@ -20,7 +20,8 @@ import { publicUrl } from './web.js'
 import { useClaude, claudeArgs } from './claude.js'
 
 const MAX_BYTES = 15 * 1024 * 1024
-const MAX_EVENTS = 400
+const MAX_EVENTS = 1500           // three busy months of several calendars
+const MAX_ANSWER = 400            // an AI's list
 const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 
 const MEETING_LINK = /https:\/\/(?:teams\.(?:microsoft|live)\.com\/(?:l\/meetup-join|meet)\/|meet\.google\.com\/[a-z]{3}-|(?:[\w-]+\.)?zoom\.us\/j\/)[^\s<>"'\\)\]]+/i
@@ -154,7 +155,7 @@ export function eventsFromAnswer(text, from, to) {
   let list
   try { list = JSON.parse(text.slice(a, b + 1)).events } catch { /* not JSON */ }
   if (!Array.isArray(list)) throw new Error('Claude’s answer wasn’t a list of events')
-  return list.slice(0, MAX_EVENTS).flatMap(e => {
+  return list.slice(0, MAX_ANSWER).flatMap(e => {
     const allDay = e?.allDay === true || /^\d{4}-\d{2}-\d{2}$/.test(e?.start || '')
     const date = v => new Date(/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? `${v}T00:00:00` : v)
     const s = date(e?.start)

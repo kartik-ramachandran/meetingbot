@@ -19,12 +19,13 @@ import { readLink, readClaude, eventsFromPages, eventsFromOutlook, calendarAddre
 import { SITES, browserName, signIn, readSite, forget, windowOpen, usedBefore, findLink } from './browser.js'
 import { ask } from './summarise.js'
 import { claudeCliAvailable } from './providers.js'
-import { suggest, dayPlan, freeTimes, takesTime, clock, HOURS } from './planner.js'
+import { suggest, planAhead, dayPlan, freeTimes, takesTime, clock, HOURS } from './planner.js'
 
 const FILE = process.env.PA_FILE || path.join(path.dirname(path.resolve(store.OUT)), 'pa.json')
 // A link costs nothing to read again; asking Claude uses that person's account.
 const FRESH_MS = { link: 10 * 60_000, claude: 60 * 60_000, browser: 30 * 60_000 }
-const DAYS = 8
+// How far ahead: asking the AI for months would be slow and cost more, so those see five weeks.
+const DAYS = 35, MONTHS = 2
 const fail = (status, message) => Object.assign(new Error(message), { status })
 const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 
@@ -45,8 +46,8 @@ const readers = {
   link: (s, from, to, user) => readLink(open(s.address), from, to, { me: user.email || null }),
   claude: (s, from, to) => readClaude(from, to),
   browser: async (s, from, to) => {
-    const { pages, items } = await readSite(s.site, from)
-    if (SITES[s.site].outlook) return { events: eventsFromOutlook(pages, from, to, items).map(e => ({ ...e, site: s.site })) }
+    const { pages, items, ahead = 0 } = await readSite(s.site, from)
+    if (SITES[s.site].outlook) return { events: eventsFromOutlook(pages, from, to, items).map(e => ({ ...e, site: s.site })), until: monthStart(Date.now(), 1 + ahead) }
     // The same page as last time needs no thinking about.
     const print = createHash('sha1').update(from.toDateString() + pages.map(p => p.text).join()).digest('hex')
     const last = seen.get(s.id)
@@ -55,15 +56,22 @@ const readers = {
   },
 }
 
+const monthStart = (t, n = 0) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth() + n, 1) }
+/** Monday on or before this day: where a month on the page starts. */
+const weekStart = d => new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7))
+
 async function readSource(source, user) {
   const last = seen.get(source.id) || {}
   if (last.busy) return last.busy
-  const from = new Date(); from.setHours(0, 0, 0, 0)
-  const to = new Date(from.getFullYear(), from.getMonth(), from.getDate() + DAYS)
+  // The whole of this month, for the month view, and the next ones; or, through the AI, from today.
+  const thinks = source.kind === 'claude' || (source.kind === 'browser' && !SITES[source.site].outlook)
+  const today = new Date(new Date().setHours(0, 0, 0, 0))
+  const from = thinks ? today : weekStart(monthStart(today))
+  const to = thinks ? new Date(today.getFullYear(), today.getMonth(), today.getDate() + DAYS) : monthStart(today, MONTHS + 1)
   const busy = (async () => {
     try {
       const got = await readers[source.kind](source, from, to, user)
-      seen.set(source.id, { at: Date.now(), events: got.events, print: got.print, error: null })
+      seen.set(source.id, { at: Date.now(), events: got.events, until: got.until || to, print: got.print, error: null })
       if (got.name && !source.named) { source.name = clip(got.name, 80); save() }
       console.log(`[day]   read a calendar (${source.kind}): ${got.events.length} event(s)`)
     } catch (e) {
@@ -144,6 +152,24 @@ export async function view(user, { now = Date.now() } = {}) {
     suggestions,
     days: Array.from({ length: 7 }, (_, i) => dayPlan(events, new Date(today.getFullYear(), today.getMonth(), today.getDate() + i), now)).map(d => ({ ...d, events: d.events.map(forShow) })),
   }
+}
+
+/** How far ahead every calendar has been read. */
+const readTo = user => { const all = mine(user).sources.map(s => seen.get(s.id)?.until?.getTime()).filter(Boolean); return all.length ? Math.min(...all) : 0 }
+
+/** A month of the calendar, in whole weeks, and what is worth knowing further ahead. `month` is "YYYY-MM". */
+export function month(user, month, { now = Date.now() } = {}) {
+  const me = mine(user), events = eventsOf(user), until = readTo(user)
+  const first = monthStart(now), last = monthStart(Math.max(now, until - 1))
+  const asked = /^\d{4}-(0[1-9]|1[0-2])$/.test(month || '') ? new Date(Number(month.slice(0, 4)), Number(month.slice(5)) - 1, 1) : first
+  const shown = new Date(Math.min(Math.max(asked.getTime(), first.getTime()), last.getTime()))
+  const name = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  const days = []
+  for (let d = weekStart(shown); d < monthStart(shown, 1) || d.getDay() !== 1; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+    const plan = dayPlan(events, d, now)
+    days.push({ ...plan, events: plan.events.map(forShow), outside: d.getMonth() !== shown.getMonth(), unread: d.getTime() >= until })
+  }
+  return { month: name(shown), first: name(first), last: name(last), days, readTo: until ? new Date(until).toISOString() : null, ahead: planAhead(events, { now, hours: me.hours, until }) }
 }
 
 /** Connect a calendar: a private link, or the Claude CLI. It is read once first, so a bad one is refused. */
@@ -246,7 +272,7 @@ export function closeSuggestion(user, id, status) {
 export const askedToJoin = text => /\b(join|send|go|going|attend|sit in|record|take notes|notes for|cover|hop (on|in)|jump (on|in)|dial in)\b/i.test(text)
 
 /** Whether something said to Buddy could be about the calendar: if not, there is no need to send it along. */
-export const aboutCalendar = text => askedToJoin(text) || /\b(calendar|diary|schedule|agenda|meetings?|clash(es)?|conflicts?|appointments?|free|busy|available|day|week|today|tomorrow|tonight|morning|afternoon|evening|(mon|tues|wednes|thurs|fri|satur|sun)days?|next|when|move|shuffle|reschedule|book|slot|lunch|break|focus|join|send|it|that|one|number|done|dismiss)\b/i.test(text)
+export const aboutCalendar = text => askedToJoin(text) || /\b(calendar|diary|schedule|agenda|meetings?|clash(es)?|conflicts?|appointments?|free|busy|available|day|week|month|ahead|plan(ning)?|busiest|today|tomorrow|tonight|morning|afternoon|evening|(mon|tues|wednes|thurs|fri|satur|sun)days?|next|when|move|shuffle|reschedule|book|slot|lunch|break|focus|join|send|it|that|one|number|done|dismiss)\b/i.test(text)
 
 /**
  * What is worth speaking up about (desktop/alerts.js): meetings about to
@@ -328,5 +354,7 @@ export async function brief(user, { now = Date.now() } = {}) {
     .map(d => `${d.name} (${new Date(d.date).toDateString()}): ${d.meetings} meeting(s), ${Math.round(d.minutes / 6) / 10} hours. Free in working hours: ${d.free}.${clashes(d)}${d.events.length ? `\n${d.events.slice(0, 20).map(line).join('\n')}` : ''}`)
   const suggestions = suggest(events, { now, hours: me.hours, limit: 20 }).filter(s => !me.closed[s.id]).slice(0, 5)
   const tips = suggestions.map((s, i) => `  ${i + 1}. ${s.title}. ${s.why}${s.move ? ` It could go to: ${dayPlan([], new Date(s.move.to.start), now).name} ${clock(Date.parse(s.move.to.start))}–${clock(Date.parse(s.move.to.end))}.` : ''}`)
-  return { text: `${days.join('\n')}\nWhat you would suggest changing (ideas only: none of these new times are in the calendar, so those times are still free):\n${tips.join('\n') || '  nothing: it looks fine'}`, suggestions, meetings }
+  const plan = planAhead(events, { now, hours: me.hours, until: readTo(user) })
+  const further = plan.weeks.length ? `\nFurther ahead, hours in meetings: ${plan.weeks.map(w => `${w.name.toLowerCase()} ${Math.round(w.minutes / 30) / 2} h`).join(', ')}.\n${plan.notes.map(x => `  - ${x.title}. ${x.why}`).join('\n')}` : ''
+  return { text: `${days.join('\n')}${further}\nWhat you would suggest changing (ideas only: none of these new times are in the calendar, so those times are still free):\n${tips.join('\n') || '  nothing: it looks fine'}`, suggestions, meetings }
 }

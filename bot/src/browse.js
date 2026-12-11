@@ -5,12 +5,13 @@
 //
 //   BROWSE  {"profile","channel","pages":[url],"home":["calendar.google.com"]}
 //           and, for Outlook, "outlook": true to bring back the events it was
-//           sent as well, or "find": "title" for the link of the one event
-//           whose page it is
-//   →       { pages: [{ url, text }], items } | { link } | { signedOut: true } | { error }
+//           sent as well, "months": how many more to look at, or "find":
+//           "title" for the link of the one event whose page it is
+//   →       { pages: [{ url, text }], items, ahead } | { link } | { signedOut: true } | { error }
 //
-// It opens the pages and reads their words. It never clicks, types, sends or
-// downloads anything: there is no code here that could.
+// It opens the pages and reads their words. The one thing it ever presses is
+// the calendar's own "next month" arrow, to see further ahead. It never types,
+// sends or downloads anything: there is no code here that could.
 
 import { chromium } from 'playwright-core'
 
@@ -62,7 +63,11 @@ export function outlookItems(data) {
   return out
 }
 
-export async function read({ profile, channel, exe, pages, home, outlook, find }) {
+// Outlook's arrow to the next month. Outlook forgets any other month it is
+// given in an address, so this is the only way to see one.
+const NEXT_MONTH = 'button[aria-label^="Go to next month" i]'
+
+export async function read({ profile, channel, exe, pages, home, outlook, find, months = 0 }) {
   const context = await chromium.launchPersistentContext(profile, {
     ...(channel ? { channel } : { executablePath: exe }), headless: true, acceptDownloads: false, viewport: { width: 1600, height: 4000 }, timeout: 30_000,
     // As an ordinary window would introduce itself: sites turn "headless" away.
@@ -95,22 +100,37 @@ export async function read({ profile, channel, exe, pages, home, outlook, find }
       return { link: null }
     }
     const out = []
-    for (const url of pages) {
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 })
-      await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {})
-      // Calendars draw themselves after loading: read until it stops changing.
+    // Calendars draw themselves after loading: read until it stops changing. Null if it has gone off to sign in.
+    const drawn = async () => {
       let words = ''
       for (let i = 0; i < 8; i++) {
         await page.waitForTimeout(1000)
-        if (!atHome(page.url(), home)) { if (i < 4) continue; return { signedOut: true } }
+        if (!atHome(page.url(), home)) { if (i < 4) continue; return null }
         const now = await page.evaluate(pageWords).catch(() => '')
         if (now && now === words) break
         words = now
       }
+      return words
+    }
+    for (const url of pages) {
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 })
+      await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {})
+      const words = await drawn()
+      if (words === null) return { signedOut: true }
+      out.push({ url: page.url(), text: words })
+    }
+    // From the month it is on, the ones after it.
+    let ahead = 0
+    for (; outlook && ahead < months; ahead++) {
+      const arrow = page.locator(NEXT_MONTH).first(), says = () => arrow.getAttribute('aria-label', { timeout: 3000 }).catch(() => null)
+      const was = await says()
+      if (!was || !await arrow.click({ timeout: 3000 }).then(() => true, () => false)) break
+      const words = await drawn()
+      if (!words || await says() === was) break        // it did not turn the page
       out.push({ url: page.url(), text: words })
     }
     await Promise.race([Promise.all(arriving), new Promise(r => setTimeout(r, 4000))])
-    return { pages: out, items: [...items.values()] }
+    return { pages: out, items: [...items.values()], ahead }
   } finally { await context.close().catch(() => {}) }
 }
 

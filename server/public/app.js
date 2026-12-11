@@ -1458,6 +1458,8 @@ function lanes(events) {
 const CAL_HUES = 6
 let calView = (() => { try { return localStorage.getItem('calView') } catch { return null } })()
 let calDay = null               // the day looked at in the Day view, as a date string
+let calMonth = null             // the month looked at, "YYYY-MM"; null for this one
+const calMonths = new Map()     // months read so far, so that going back to one is instant
 let calTimer = null
 
 const clockOf = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
@@ -1525,10 +1527,11 @@ function calendarCard(day, { send }) {
     if (date) calDay = date
     const now = calView || (window.innerWidth < 720 ? 'day' : 'week')
     for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.view === now))
-    body.replaceChildren(now === 'day' ? dayAgenda(day, { look, send }) : weekGrid(day, { look, show }))
+    title.hidden = now === 'month'
+    body.replaceChildren(now === 'day' ? dayAgenda(day, { look, send }) : now === 'month' ? monthView({ look, show }) : weekGrid(day, { look, show }))
   }
   const seg = h('div', { class: 'cal-seg', role: 'group', 'aria-label': 'Show' },
-    [['week', 'Week', 'week'], ['day', 'Day', 'calendar']].map(([id, label, sign]) => h('button', { type: 'button', 'data-view': id, onclick: () => look(id) }, icon(sign), label)))
+    [['day', 'Day', 'list'], ['week', 'Week', 'columns'], ['month', 'Month', 'week']].map(([id, label, sign]) => h('button', { type: 'button', 'data-view': id, onclick: () => look(id) }, icon(sign), label)))
 
   /** What a meeting is about, beside it. */
   const show = (e, from) => {
@@ -1556,8 +1559,8 @@ function calendarCard(day, { send }) {
   }
 
   let next = upNext(day, send)
-  card.append(next.el, h('div', { class: 'cal-bar' },
-    h('h2', {}, `${short(day.days[0].date, !oneMonth)} – ${short(last.date, true)}`, h('span', { class: 'day-load' }, total ? `${total} meeting${total === 1 ? '' : 's'}` : 'Nothing on')), seg), body, pop)
+  const title = h('h2', {}, `${short(day.days[0].date, !oneMonth)} – ${short(last.date, true)}`, h('span', { class: 'day-load' }, total ? `${total} meeting${total === 1 ? '' : 's'}` : 'Nothing on'))
+  card.append(next.el, h('div', { class: 'cal-bar' }, title, seg), body, pop)
   look()
 
   // The clock moves on: the countdown, the line across today, and what is next.
@@ -1688,10 +1691,93 @@ function weekGrid(day, { look, show }) {
     h('span', {}, icon('clash'), 'Clash'), h('span', { class: 'k maybe' }, 'Not confirmed'), every.some(e => e.idea) && h('span', { class: 'k idea' }, 'Where I’d put it'), h('span', {}, 'Press a meeting for more')))
 }
 
+const NOTE = { busiest: 'rising', lightest: 'leaf', clashes: 'clash', full: 'full', stretches: 'focus', clear: 'rest', answers: 'help', repeats: 'refresh', people: 'people', late: 'hours', coming: 'airplane' }
+
+/** A month, for planning ahead, with what is worth knowing about the weeks to come. */
+function monthView({ look, show }) {
+  const box = h('div', { class: 'cal-month' })
+  const name = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  const key = calMonth || name(new Date())
+  const turn = (m, n) => { const [y, mm] = m.split('-').map(Number); calMonth = name(new Date(y, mm - 1 + n, 1)); look('month') }
+
+  const chip = e => {
+    const kind = [isOver(e) && 'over', !turnsUp(e) && !e.allDay && 'free', (e.reply === 'waiting' || e.reply === 'tentative') && 'maybe', e.allDay && 'all'].filter(Boolean).join(' ')
+    const button = h('button', { type: 'button', class: `mo-event hue-${hueOf(e.title)} ${kind}`, title: e.allDay ? e.title : `${e.title}\n${spanOf(e.start, e.end)}`, 'aria-label': `${e.title}, ${e.allDay ? 'all day' : spanOf(e.start, e.end)}${e.clash ? ', clash' : ''}` },
+      e.clash && icon('clash'), !e.allDay && h('span', { class: 'mo-at' }, clockOf(e.start).replace(':00', '').replace(/\s/g, '')), h('strong', {}, e.title))
+    button.addEventListener('click', () => show(e, button))
+    return h('li', {}, button)
+  }
+  const cell = d => {
+    const date = new Date(d.date), today = sameDate(date, Date.now()), most = d.events.length > 4 ? 3 : 4
+    const said = `${date.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}: ${d.unread ? 'not read yet' : d.meetings ? `${d.meetings} meeting${d.meetings === 1 ? '' : 's'}, ${lasts(d.minutes)}` : 'nothing on'}`
+    const el = h('div', { class: `mo-day${today ? ' today' : ''}${d.outside ? ' outside' : ''}${d.unread ? ' unread' : ''}${!today && date < new Date() ? ' past' : ''}${[0, 6].includes(date.getDay()) ? ' weekend' : ''}` },
+      h('button', { type: 'button', class: 'mo-top', disabled: d.unread, 'aria-label': `${said}. Open this day`, title: said, onclick: () => look('day', d.date) },
+        h('span', { class: 'mo-num' }, date.getDate()), d.minutes > 0 && h('span', { class: 'mo-load' }, d.minutes < 60 ? `${d.minutes}m` : `${String(Math.round(d.minutes / 30) / 2).replace('.5', '½')}h`)),
+      h('ul', {}, d.events.slice(0, most).map(chip)),
+      d.events.length > most && h('button', { type: 'button', class: 'mo-more', onclick: () => look('day', d.date) }, `+${d.events.length - most} more`))
+    // The fuller the day, the deeper its colour: eight hours is as deep as it goes.
+    el.style.setProperty('--load', `${Math.round(Math.min(1, d.minutes / 480) * 30)}%`)
+    return el
+  }
+  const draw = m => {
+    const [y, mm] = m.month.split('-').map(Number)
+    const arrow = (n, label, sign, off) => h('button', { type: 'button', class: 'mo-step', 'aria-label': label, title: label, disabled: off, onclick: () => turn(m.month, n) }, icon(sign))
+    const inMonth = m.days.filter(d => !d.outside)
+    const meetings = inMonth.reduce((n, d) => n + d.meetings, 0)
+    box.replaceChildren(...[
+      h('div', { class: 'mo-bar' }, arrow(-1, 'Previous month', 'previous', m.month <= m.first), h('h2', { 'aria-live': 'polite' }, new Date(y, mm - 1, 1).toLocaleDateString([], { month: 'long', year: 'numeric' })), arrow(1, 'Next month', 'next', m.month >= m.last),
+        m.month !== m.first && h('button', { type: 'button', class: 'mo-now', onclick: () => { calMonth = null; look('month') } }, 'This month'),
+        h('span', { class: 'day-load' }, meetings ? `${meetings} meeting${meetings === 1 ? '' : 's'}` : 'Nothing on')),
+      h('div', { class: 'mo-names', 'aria-hidden': 'true' }, Array.from({ length: 7 }, (_, i) => h('span', {}, new Date(2024, 0, 1 + i).toLocaleDateString([], { weekday: 'short' })))),
+      h('div', { class: 'mo-grid', role: 'group', 'aria-label': 'Month' }, m.days.map(cell)),
+      h('div', { class: 'mo-key' }, h('span', {}, 'Quiet'), h('i', { class: 'mo-scale' }), h('span', {}, 'Full day'), m.readTo && h('span', { class: 'mo-read' }, `Read as far as ${new Date(Date.parse(m.readTo) - 1).toLocaleDateString([], { day: 'numeric', month: 'long' })}`)),
+      lookAhead(m, look)].filter(Boolean))
+  }
+  const known = calMonths.get(key)
+  if (known) draw(known)
+  else box.append(h('p', { class: 'ag-none' }, 'Looking through the month…'))
+  api(`/api/app/day/month?month=${key}`).then(m => {
+    calMonths.set(key, m)
+    if (box.isConnected && !picking() && JSON.stringify(m) !== JSON.stringify(known)) draw(m)
+  }).catch(e => { if (box.isConnected && !known) box.replaceChildren(h('p', { class: 'ag-none' }, e.message)) })
+  return box
+}
+
+/** The next four weeks: the numbers, how heavy each week is, and what stands out. */
+function lookAhead(m, look) {
+  const { totals, weeks, notes } = m.ahead
+  if (!weeks.length) return null
+  const hours = n => (n < 60 ? lasts(n) : `${String(Math.round(n / 30) / 2).replace('.5', '½')} h`)
+  const tile = (value, label, sign, tone) => h('div', { class: `la-tile ${tone || ''}` }, icon(sign), h('strong', {}, value), h('span', {}, label))
+  const top = Math.max(...weeks.map(w => w.minutes), 1)
+  const jump = date => { const d = new Date(date), month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; if (month !== m.month) { calMonth = month; look('month') } else { const at = [...document.querySelectorAll('.mo-day')][m.days.findIndex(x => sameDate(x.date, date))]; if (!at) return; at.scrollIntoView({ block: 'center', behavior: 'smooth' }); at.classList.add('found'); setTimeout(() => at.classList.remove('found'), 2200) } }
+  return h('section', { class: 'la', 'aria-labelledby': 'la-title' },
+    h('h2', { id: 'la-title' }, icon('sparkle'), 'Looking ahead', h('span', { class: 'day-load' }, 'The next four weeks')),
+    h('div', { class: 'la-tiles' }, tile(hours(totals.minutes), 'in meetings', 'clock'), tile(`${totals.share}%`, 'of your working time', 'rising'), tile(totals.clashes, totals.clashes === 1 ? 'clash' : 'clashes', 'clash', totals.clashes ? 'bad' : ''), tile(totals.clear, totals.clear === 1 ? 'day with no meetings' : 'days with no meetings', 'leaf')),
+    h('div', { class: 'la-cols' },
+      h('div', { class: 'la-weeks' }, h('h3', {}, 'Hours in meetings, week by week'),
+        h('ol', {}, weeks.map(w => {
+          const bar = h('i', {}); bar.style.width = `${(100 * w.minutes) / top}%`
+          return h('li', { title: `${w.name}: ${hours(w.minutes)} in ${w.meetings} meeting${w.meetings === 1 ? '' : 's'}, ${w.share}% of your working time` },
+            h('span', { class: 'la-week' }, w.name), h('span', { class: 'la-bar', 'aria-hidden': 'true' }, bar), h('span', { class: 'la-hours' }, hours(w.minutes)))
+        })),
+        h('p', { class: 'hint' }, 'Weeks further off usually fill up, so these are so far.')),
+      h('ul', { class: 'la-notes' }, notes.map(x => h('li', { class: x.kind === 'clashes' || x.kind === 'full' ? 'hot' : null }, h('span', { class: 'la-sign' }, icon(NOTE[x.kind] || 'tip')),
+        h('div', {}, h('strong', {}, x.title), h('p', {}, x.why)),
+        x.date && h('button', { type: 'button', class: 'la-go', 'aria-label': `Show on the calendar: ${x.title}`, title: 'Show on the calendar', onclick: () => jump(x.date) }, icon('next')))))))
+}
+
 /** One day, top to bottom, with the gaps in it. */
 function dayAgenda(day, { look, send }) {
-  const d = day.days.find(x => x.date === calDay) || day.days[0]
-  const strip = h('div', { class: 'cal-strip', role: 'group', 'aria-label': 'Day' }, day.days.map(x => h('button', { type: 'button', 'aria-pressed': String(x === d),
+  // The week ahead; or, for a day picked from the month, the week that one is in.
+  let days = day.days
+  if (calDay && !days.some(x => x.date === calDay)) {
+    const far = [...calMonths.values()].find(m => m.days.some(x => x.date === calDay))?.days
+    const i = far ? far.findIndex(x => x.date === calDay) : -1
+    if (i >= 0) days = far.slice(i - (i % 7), i - (i % 7) + 7)
+  }
+  const d = days.find(x => x.date === calDay) || days[0]
+  const strip = h('div', { class: 'cal-strip', role: 'group', 'aria-label': 'Day' }, days.map(x => h('button', { type: 'button', 'aria-pressed': String(x === d),
     'aria-label': `${new Date(x.date).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}: ${x.meetings} meetings`, onclick: () => look('day', x.date) },
     h('span', { class: 'cal-dow' }, new Date(x.date).toLocaleDateString([], { weekday: 'short' })), h('span', { class: 'cal-num' }, new Date(x.date).getDate()),
     h('span', { class: 'cal-dots', 'aria-hidden': 'true' }, Array.from({ length: Math.min(5, x.meetings) }, () => h('i', {}))))))
@@ -2110,8 +2196,9 @@ async function renderHelp(token) {
       bullets(
         h('span', {}, h('strong', {}, 'It only reads. '), 'Buddy never moves, accepts or declines a meeting, and never sends the message: you copy it and send it yourself.'),
         h('span', {}, h('strong', {}, 'It sees only your calendar. '), 'A new time is free for you, but check that it suits everyone else.'),
-        h('span', {}, h('strong', {}, 'Ask it. '), '“What’s my day like?”, “Do I have any clashes?”, “When am I free tomorrow?”, “What should I move?”'),
-        h('span', {}, h('strong', {}, 'Where it goes. '), 'The suggestions are worked out on this computer. When you ask Buddy about your day, the next three working days go to the AI that answers you. Outlook’s page is read on this computer; Google’s goes to your AI service to pick out the events. Connecting through Claude reads the calendar with your own Claude account.'))),
+        h('span', {}, h('strong', {}, 'Plan ahead. '), 'Press Month for up to three months of your calendar: the darker the day, the fuller it is. Looking ahead, underneath, shows how heavy each week is, your best clear stretches, clashes to sort out, and what takes up your time.'),
+        h('span', {}, h('strong', {}, 'Ask it. '), '“What’s my busiest week?”, “What’s my day like?”, “Do I have any clashes?”, “When am I free tomorrow?”, “What should I move?”'),
+        h('span', {}, h('strong', {}, 'Where it goes. '), 'The suggestions are worked out on this computer. When you ask Buddy about your day, the next three working days and a summary of the weeks after them go to the AI that answers you. Outlook’s page is read on this computer, and the only thing Buddy presses there is the arrow to the next month; Google’s goes to your AI service to pick out the events. Connecting through Claude reads the calendar with your own Claude account.'))),
     helpSection('email', 'email', 'Email: what needs an answer',
       h('p', {}, 'On ', h('a', { href: '#/day' }, 'My day'), ', press Read my Gmail. Every few hours from 7am to 8pm, Buddy looks at the last week of your inbox and lists what needs you: people waiting for a reply, things you asked that nobody has answered, and things to do. Each reply is written for you, in your style, to look over and change.'),
       bullets(

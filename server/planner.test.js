@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { suggest, findSlot, hardToMove, dayPlan, takesTime, freeTimes } from './planner.js'
+import { suggest, planAhead, findSlot, hardToMove, dayPlan, takesTime, freeTimes } from './planner.js'
 
 // Monday 7 December 2026, 8am.
 const NOW = new Date(2026, 11, 7, 8, 0).getTime()
@@ -85,4 +85,19 @@ test('a day at a glance counts overlaps once', () => {
   const plan = dayPlan([ev('A', 7, 10, 11), ev('B', 7, 10.5, 11.5), ev('Holiday', 7, 0, 23, { allDay: true })], NOW, NOW)
   assert.equal(plan.name, 'today'); assert.equal(plan.meetings, 2); assert.equal(plan.minutes, 90)
   assert.deepEqual(plan.events.map(e => e.clash), [false, true, true])
+})
+
+test('planning ahead: the heavy week, the light one, and where the time goes', () => {
+  const mon = [14, 15, 16, 17].map(d => ev('Board prep', d, 10, 14, { recurring: true })), light = ev('Catch-up', 22, 10, 10.5), clash = ev('Review', 14, 13, 15, { organiser: { name: 'Ana Ruiz' } })
+  const plan = planAhead([...mon, light, clash], { now: NOW }), kinds = plan.notes.map(x => x.kind), note = k => plan.notes.find(x => x.kind === k)
+  assert.deepEqual(plan.weeks.slice(0, 3).map(w => [w.name, w.minutes]), [['This week', 0], ['Next week', 4 * 240 + 60], ['Week of 21 December', 30]], 'overlaps counted once')
+  assert.match(note('busiest').title, /^Next week/); assert.match(note('lightest').title, /28 December/)
+  assert.match(note('clashes').why, /Mon 14 Dec/); assert.match(note('repeats').why, /Board prep/); assert.match(note('people').title, /Sam Lee/)
+  assert.equal(plan.totals.clashes, 1); assert.ok(kinds.includes('stretches')); assert.ok(kinds.includes('clear'))
+})
+
+test('planning ahead says nothing about weeks nobody has read', () => {
+  const plan = planAhead([], { now: NOW, until: new Date(2026, 11, 20).getTime() })
+  assert.equal(plan.weeks.length, 2); assert.ok(!plan.notes.some(x => x.date && Date.parse(x.date) >= new Date(2026, 11, 20).getTime())); assert.equal(plan.totals.clear, 9)
+  const off = ev('Leave', 8, 0, 24, { allDay: true }); assert.equal(planAhead([off], { now: NOW, until: new Date(2026, 11, 20).getTime() }).totals.clear, 8, 'a day off is not a clear day')
 })

@@ -184,7 +184,8 @@ Teams, Meet or Zoom link get a **Send Buddy** button.
   one of its own, which cannot see your everyday tabs. You sign in once, in an ordinary window; after that Buddy opens
   the calendar in the background every half hour and reads the words on the
   page. Outlook's are read on the computer; for Google, the AI in the setup file
-  picks out the events. It never clicks or types. Removing the calendar signs it out. Or paste a private link (Google's "Secret address
+  picks out the events. It never types, and the only thing it presses is Outlook's
+  "next month" arrow, to see further ahead. Removing the calendar signs it out. Or paste a private link (Google's "Secret address
   in iCal format", or the published ICS link from Outlook or iCloud). Or, with
   Google Calendar connected to your Claude account (claude.ai → Settings →
   Connectors), choose **Use my Claude account**: the Claude CLI reads it, with

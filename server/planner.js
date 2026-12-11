@@ -30,6 +30,7 @@ const addDays = (day, n) => new Date(day.getFullYear(), day.getMonth(), day.getD
 const weekend = day => day.getDay() === 0 || day.getDay() === 6
 const start = e => Date.parse(e.start), end = e => Date.parse(e.end)
 const minutes = e => Math.round((end(e) - start(e)) / MIN)
+const lengthOf = minutes            // where `minutes` means something else
 const overlap = (a, b) => start(a) < end(b) && start(b) < end(a)
 export const clock = t => new Date(t).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(':00', '').replace(/\s/g, '').toLowerCase()
 export const dayName = (t, now = Date.now()) => {
@@ -227,6 +228,85 @@ export function freeTimes(events, day, { now = Date.now(), hours = HOURS } = {})
   }
   if (close - free >= 30 * MIN) out.push([free, close])
   return out
+}
+
+const monday = day => addDays(day, -((day.getDay() + 6) % 7))
+const shortDay = t => new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')
+const inHours = m => (m < 60 ? `${Math.round(m)} min` : `${Math.round(m / 30) / 2} h`.replace('.5', '½'))
+const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`
+const PLAN_DAYS = 28
+
+/**
+ * Planning ahead: how heavy each of the coming weeks is, and what is worth
+ * knowing about the next four. `until` is how far the calendar has been read,
+ * so that a week nobody has looked at is never called a free one.
+ *   { from, to, totals: { minutes, meetings, share, clashes, clear }, weeks, notes: [{ kind, title, why, date? }] }
+ */
+export function planAhead(events, { now = Date.now(), hours = HOURS, until = Infinity } = {}) {
+  const today = dayOf(now), dayLong = (at(today, hours.end) - at(today, hours.start)) / MIN
+  const stop = Math.min(addDays(today, PLAN_DAYS).getTime(), until)
+  const load = list => runs(list).reduce((sum, r) => sum + (r.until - r.from) / MIN, 0)
+  const on = day => events.filter(e => takesTime(e) && start(e) < addDays(day, 1).getTime() && end(e) > day.getTime())
+  const away = day => events.some(e => e.allDay && e.busy !== false && e.reply !== 'declined' && start(e) < addDays(day, 1).getTime() && end(e) > day.getTime())
+
+  // Week by week, Monday to Friday.
+  const weeks = []
+  for (let i = 0; i < 8; i++) {
+    const first = addDays(monday(today), 7 * i), after = addDays(first, 5)
+    if (after.getTime() > until) break
+    if (after.getTime() <= now) continue
+    const days = [0, 1, 2, 3, 4].map(n => on(addDays(first, n)))
+    const minutes = days.reduce((sum, list) => sum + load(list), 0)
+    weeks.push({ start: first.toISOString(), name: i === 0 ? 'This week' : i === 1 ? 'Next week' : `Week of ${first.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`,
+      minutes: Math.round(minutes), meetings: new Set(days.flat()).size, share: Math.round((100 * minutes) / (5 * dayLong)) })
+  }
+
+  const days = []
+  for (let day = today; day.getTime() < stop; day = addDays(day, 1)) if (!weekend(day) && at(day, hours.end) > now) days.push({ day, list: on(day).filter(e => end(e) > now) })
+  const ahead = [...new Set(days.flatMap(d => d.list))].sort((a, b) => start(a) - start(b))
+  const minutes = days.reduce((sum, d) => sum + load(d.list), 0)
+  const clashes = ahead.flatMap((a, i) => ahead.slice(i + 1).filter(b => overlap(a, b) && !(FOCUS.test(a.title) && FOCUS.test(b.title))).map(b => [a, b]))
+  const clear = days.filter(d => !d.list.length && !away(d.day) && d.day > today)
+  const notes = []
+  const add = (kind, title, why, date) => notes.push({ kind, title, why, ...(date ? { date: new Date(date).toISOString() } : {}) })
+
+  const whole = weeks.filter(w => Date.parse(w.start) > now).slice(0, 4), heaviest = [...whole].sort((a, b) => b.minutes - a.minutes)[0], lightest = [...whole].sort((a, b) => a.minutes - b.minutes)[0]
+  const named = w => (w.name.startsWith('Week') ? `The week of ${w.name.slice(8)}` : w.name)
+  if (heaviest?.minutes >= 60) add('busiest', `${named(heaviest)} is your busiest`, `${inHours(heaviest.minutes)} in ${count(heaviest.meetings, 'meeting')}: ${heaviest.share}% of your working time, so far.`, heaviest.start)
+  if (heaviest && lightest !== heaviest && lightest.minutes < heaviest.minutes * 0.7) add('lightest', `${named(lightest)} is your lightest`, `${lightest.minutes ? `Only ${inHours(lightest.minutes)} in meetings` : 'No meetings'} so far. A good one for big work, travel or a workshop.`, lightest.start)
+
+  if (clashes.length) {
+    const on = [...new Set(clashes.map(([, b]) => dayOf(start(b)).getTime()))]
+    add('clashes', `${count(clashes.length, 'clash', 'clashes')} to sort out`, `On ${on.slice(0, 3).map(shortDay).join(', ')}${on.length > 3 ? ` and ${count(on.length - 3, 'other day')}` : ''}. Easier to move now than on the day.`, on[0])
+  }
+  const full = days.filter(d => load(d.list) > FULL_DAY_MIN)
+  if (full.length) add('full', `${count(full.length, 'day')} over ${FULL_DAY_MIN / 60} hours of meetings`, `${full.slice(0, 4).map(d => shortDay(d.day)).join(', ')}${full.length > 4 ? ` and ${full.length - 4} more` : ''}.`, full[0].day)
+
+  // Somewhere to do the work itself: the longest free stretches of the next two working weeks, one a day.
+  const free = days.filter(d => d.day > today && !away(d.day)).slice(0, 10)
+    .map(d => freeTimes(d.list, d.day, { now, hours }).map(([a, b]) => ({ a, b })).sort((x, y) => (y.b - y.a) - (x.b - x.a))[0]).filter(x => x && x.b - x.a >= 2 * HOUR)
+    .sort((x, y) => (y.b - y.a) - (x.b - x.a) || x.a - y.a).slice(0, 3).sort((x, y) => x.a - y.a)
+  if (free.length) add('stretches', 'Your best clear stretches', `${free.map(x => `${shortDay(x.a)} ${span(x.a, x.b)}`).join(', ')}. Block them out before something else takes them.`, free[0].a)
+  if (clear.length) add('clear', `${count(clear.length, 'day')} with no meetings yet`, `${clear.slice(0, 4).map(d => shortDay(d.day)).join(', ')}${clear.length > 4 ? ` and ${clear.length - 4} more` : ''}.`, clear[0].day)
+
+  const waiting = ahead.filter(e => e.reply === 'waiting' && !e.mine)
+  if (waiting.length) add('answers', `${count(waiting.length, 'invitation')} waiting for your answer`, `The first is ${quoted(waiting[0])}, ${shortDay(start(waiting[0]))}.`, start(waiting[0]))
+
+  // Where the time goes: what repeats, and whose meetings they are.
+  const sum = (list, by) => { const out = new Map(); for (const e of list) { const k = by(e); if (k) out.set(k, (out.get(k) || 0) + lengthOf(e)) } return [...out].sort((a, b) => b[1] - a[1]) }
+  const all = ahead.reduce((n, e) => n + lengthOf(e), 0)
+  const repeats = ahead.filter(e => e.recurring), repeated = repeats.reduce((n, e) => n + lengthOf(e), 0)
+  if (all && repeats.length > 3 && repeated / all >= 0.3) add('repeats', `${Math.round((100 * repeated) / all)}% of it is meetings that repeat`, `The biggest: ${sum(repeats, e => e.title).slice(0, 3).map(([title, m]) => `“${title}” (${inHours(m)})`).join(', ')}. Are you still needed in all of them?`)
+  const who = sum(ahead.filter(e => !e.mine && e.people), e => e.organiser?.name)[0]
+  if (who && all && who[1] / all >= 0.15) add('people', `${who[0]} has the most of your time`, `${Math.round((100 * who[1]) / all)}% of your time in meetings is in ones they called.`)
+  const late = ahead.filter(e => start(e) < at(dayOf(start(e)), hours.start) || end(e) > at(dayOf(start(e)), hours.end))
+  if (late.length > 1) add('late', `${count(late.length, 'meeting')} outside your hours`, `${[...new Set(late.map(e => shortDay(start(e))))].slice(0, 4).join(', ')}${new Set(late.map(e => shortDay(start(e)))).size > 4 ? ' and more' : ''}.`, start(late[0]))
+  const coming = events.filter(e => e.allDay && e.reply !== 'declined' && end(e) > now && start(e) < Math.min(addDays(today, 90).getTime(), until)).sort((a, b) => start(a) - start(b))
+  const once = coming.filter((e, i) => coming.findIndex(x => x.title === e.title) === i)
+  if (once.length) add('coming', 'On the horizon', `${once.slice(0, 4).map(e => `${quoted(e)} ${shortDay(Math.max(start(e), today.getTime()))}`).join(', ')}.`, Math.max(start(once[0]), today.getTime()))
+
+  return { from: today.toISOString(), to: new Date(stop).toISOString(), weeks, notes,
+    totals: { minutes: Math.round(minutes), meetings: ahead.length, share: days.length ? Math.round((100 * minutes) / (days.length * dayLong)) : 0, clashes: clashes.length, clear: clear.length } }
 }
 
 /** A day at a glance, for the page and for saying out loud. */

@@ -93,6 +93,11 @@ const ICONS = {
   learned: ['duotone', 'brain'],
   next: ['bold', 'caret-right'],
   previous: ['bold', 'caret-left'],
+  columns: ['duotone', 'columns'],
+  list: ['bold', 'list-bullets'],
+  rising: ['bold', 'trend-up'],
+  airplane: ['duotone', 'airplane-tilt'],
+  leaf: ['duotone', 'leaf'],
   // The tabs: two-tone, and solid for the page you're on.
   tabMeetings: ['duotone', 'video-camera'],
   tabMeetingsOn: ['fill', 'video-camera'],

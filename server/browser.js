@@ -19,12 +19,12 @@ const READER = path.join(BOT_DIR, 'src', 'browse.js')
 const READ_TIMEOUT_MS = 120_000
 const SECRET = /KEY|SECRET|PASSWORD|TOKEN|DATABASE_URL|CONNECTION_STRING|CLIENT_ID/i
 
-// The week has every detail; the month has the weeks after it. (An address for
-// next week alone is ignored: Outlook always opens on this one.)
+// The week has every detail; the month has the weeks after it, and `months`
+// more follow. (An address for another week is ignored: Outlook always opens on this one.)
 const views = base => () => [`${base}/view/week`, `${base}/view/month`]
 const OUTLOOK = ['outlook.live.com', 'outlook.office.com', 'outlook.office365.com', 'outlook.cloud.microsoft']
-const personal = { home: OUTLOOK, outlook: true, item: 'https://outlook.live.com/calendar/0/item/', pages: views('https://outlook.live.com/calendar/0') }
-const work = { home: OUTLOOK, outlook: true, item: 'https://outlook.office.com/calendar/item/', pages: views('https://outlook.office.com/calendar') }
+const personal = { home: OUTLOOK, outlook: true, months: 2, item: 'https://outlook.live.com/calendar/0/item/', pages: views('https://outlook.live.com/calendar/0') }
+const work = { home: OUTLOOK, outlook: true, months: 2, item: 'https://outlook.office.com/calendar/item/', pages: views('https://outlook.office.com/calendar') }
 /**
  * The calendars it can read: where to sign in, then what to open and which
  * addresses mean it worked. Outlook has two homes, and people sign in to either
@@ -152,7 +152,7 @@ function inTurn(work) {
 async function readNow(site, from) {
   const answer = await once(site, SITES[site].tries, from)
   // Each event's own page, for its link when it is wanted.
-  return { pages: answer.pages, items: (answer.items || []).map(({ id, ...i }) => ({ ...i, page: answer.via.item ? answer.via.item + encodeURIComponent(id) : null })) }
+  return { pages: answer.pages, ahead: answer.ahead || 0, items: (answer.items || []).map(({ id, ...i }) => ({ ...i, page: answer.via.item ? answer.via.item + encodeURIComponent(id) : null })) }
 }
 
 async function once(site, tries, from) {
@@ -164,7 +164,7 @@ async function once(site, tries, from) {
   let answer
   try {
     for (const via of tries) {
-      answer = { ...await ask(browser, { pages: via.pages(from), home: via.home, outlook: via.outlook, find: via.find }), via }
+      answer = { ...await ask(browser, { pages: via.pages(from), home: via.home, outlook: via.outlook, months: via.months, find: via.find }), via }
       if (!answer.signedOut) break
     }
   } finally { reading = false }

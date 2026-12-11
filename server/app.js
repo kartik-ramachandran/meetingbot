@@ -658,6 +658,7 @@ export async function handleApp(req, res, { port }) {
 
   // My day: the calendar, and what could move (pa.js). Nothing here changes a calendar.
   if (pathname === '/api/app/day' && req.method === 'GET') return send(res, 200, await pa.view(user))
+  if (pathname === '/api/app/day/month' && req.method === 'GET') return send(res, 200, pa.month(user, new URL(req.url, 'http://x').searchParams.get('month')))
   if (pathname === '/api/app/day/calendars' && req.method === 'POST') {
     await pa.addCalendar(user, await readJson(req))
     return send(res, 201, await pa.view(user))
