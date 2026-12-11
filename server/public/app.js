@@ -265,11 +265,92 @@ async function refreshNotices() {
 // ---------------------------------------------------------------------------
 // Home: send a notetaker, see your meetings
 
-/** Local "YYYY-MM-DDTHH:MM" for a datetime-local input. */
+/** Local "YYYY-MM-DDTHH:MM", for whenPicker(). */
 function localInputValue(date) {
   const d = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
   return d.toISOString().slice(0, 16)
 }
+
+/** A dropdown of times, every 15 minutes, worth "HH:MM" (24-hour). */
+function timePicker(value, label) {
+  const times = new Set(Array.from({ length: 96 }, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`))
+  if (value) times.add(value) // 8:40, say, set before this was a dropdown
+  const said = t => new Date(2000, 0, 1, ...t.split(':').map(Number)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  return h('select', { class: 'time-pick', 'aria-label': label },
+    [...times].sort().map(t => h('option', { value: t, selected: t === value }, said(t))))
+}
+
+let whenCount = 0
+/**
+ * A day and a time: a button that opens a month to pick from, and a dropdown
+ * of times. Its .value is local "YYYY-MM-DDTHH:MM", like a datetime-local
+ * input's, so it stands in for one.
+ */
+function whenPicker({ value, label, hidden }) {
+  const pad = n => String(n).padStart(2, '0')
+  const key = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  const dayOf = k => new Date(`${k}T12:00`)
+  const id = `when-${++whenCount}`
+  let chosen = value.slice(0, 10), focus = chosen
+  const time = timePicker(value.slice(11, 16), `${label}: time`)
+  const shown = h('span', {})
+  const button = h('button', { type: 'button', class: 'day-pick', popovertarget: id }, icon('week'), shown)
+  const title = h('strong', { 'aria-live': 'polite' })
+  const grid = h('div', { class: 'month-days' })
+  const step = (months, name, sign) => h('button', { type: 'button', class: 'month-step', 'aria-label': name, onclick: () => {
+    const d = dayOf(focus); d.setDate(1); d.setMonth(d.getMonth() + months); move(key(d))
+  } }, icon(sign))
+  const back = step(-1, 'Previous month', 'previous'), on = step(1, 'Next month', 'next')
+  // Monday first: 1 January 2024 was one.
+  const names = Array.from({ length: 7 }, (_, i) => h('span', { 'aria-hidden': 'true' }, new Date(2024, 0, 1 + i).toLocaleDateString([], { weekday: 'narrow' })))
+  const month = h('div', { class: 'month', id, popover: 'auto', role: 'dialog', 'aria-label': label },
+    h('div', { class: 'month-top' }, back, title, on), h('div', { class: 'month-names' }, names), grid)
+
+  function draw() {
+    const today = key(new Date()), first = dayOf(focus)
+    first.setDate(1)
+    title.textContent = first.toLocaleDateString([], { month: 'long', year: 'numeric' })
+    back.disabled = focus.slice(0, 7) <= today.slice(0, 7)
+    const blanks = (first.getDay() + 6) % 7
+    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()
+    grid.replaceChildren(...Array.from({ length: blanks }, () => h('span', {})), ...Array.from({ length: days }, (_, i) => {
+      const k = `${focus.slice(0, 8)}${pad(i + 1)}`
+      return h('button', {
+        type: 'button', 'data-day': k, class: k === today ? 'today' : null, disabled: k < today,
+        tabindex: k === focus ? '0' : '-1', 'aria-pressed': String(k === chosen),
+        'aria-label': dayOf(k).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }),
+        onclick: () => { chosen = focus = k; draw(); month.hidePopover?.(); button.focus() },
+      }, String(i + 1))
+    }))
+    const said = dayOf(chosen).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })
+    shown.textContent = chosen === today ? 'Today' : said
+    button.setAttribute('aria-label', `${label}: ${said}`)
+  }
+  /** Look at another day, never one that has gone. */
+  function move(k, take) {
+    const today = key(new Date())
+    focus = k < today ? today : k
+    draw()
+    if (take) grid.querySelector(`[data-day="${focus}"]`)?.focus()
+  }
+  grid.addEventListener('keydown', e => {
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key]
+    if (!by) return
+    e.preventDefault()
+    const d = dayOf(focus); d.setDate(d.getDate() + by); move(key(d), true)
+  })
+  month.addEventListener('beforetoggle', e => { if (e.newState === 'open') move(chosen) })
+  month.addEventListener('toggle', e => { if (e.newState === 'open') grid.querySelector('[tabindex="0"]')?.focus() })
+  draw()
+
+  const el = h('span', { class: 'when-pick', role: 'group', 'aria-label': label, hidden }, button, month, time)
+  Object.defineProperty(el, 'value', { get: () => `${chosen}T${time.value}` })
+  el.focus = () => button.focus()
+  return el
+}
+
+/** A dropdown or month is open, so don't redraw the page under it. */
+const picking = () => { try { return Boolean(document.querySelector('select:open, .month:popover-open')) } catch { return false } }
 
 let meetingRowCount = 0
 /**
@@ -290,7 +371,7 @@ function meetingEntry({ talkDefault, removable, onRemove, onChange, onJoinNow })
   const when = h('span', { class: 'when-toggle', role: 'group', 'aria-label': 'When should it join?' }, nowBtn, laterBtn)
   const soon = new Date(Date.now() + 30 * 60000)
   soon.setMinutes(soon.getMinutes() < 30 ? 30 : 60, 0, 0)
-  const at = h('input', { id: `at-${n}`, type: 'datetime-local', value: localInputValue(soon), min: localInputValue(new Date()), hidden: true, 'aria-label': 'Join at' })
+  const at = whenPicker({ value: localInputValue(soon), label: 'Join at', hidden: true })
   const choose = m => {
     mode = m
     laterBtn.setAttribute('aria-pressed', String(m === 'later'))
@@ -688,10 +769,9 @@ function notesPanel(m) {
 }
 
 function noteReminder(m) {
-  const time = h('input', { type: 'datetime-local', required: true, 'aria-label': 'Reminder date and time' })
   const next = new Date(Date.now() + 60 * 60_000)
-  next.setMinutes(next.getMinutes() - next.getTimezoneOffset())
-  time.value = next.toISOString().slice(0, 16)
+  next.setMinutes(Math.ceil(next.getMinutes() / 15) * 15, 0, 0)
+  const time = whenPicker({ value: localInputValue(next), label: 'Remind me on' })
   const message = h('input', { type: 'text', maxlength: '240', placeholder: 'What would you like to remember?', 'aria-label': 'Reminder message' })
   const save = h('button', { type: 'submit', class: 'secondary small' }, icon('remind'), 'Remind me')
   const feedback = h('p', { class: 'hint', role: 'status' }, 'Your desktop robot will bring these notes back at the time you choose.')
@@ -1469,7 +1549,7 @@ async function renderDay(token) {
   if (token !== renderToken) return
   // Nothing new: leave the page as it is, so what is being typed or read stays put.
   // Nor is a reply pulled away from under someone typing in it.
-  if (dayShown === JSON.stringify(day) || view.querySelector('.mail-reply textarea:focus')) { pollTimer = setTimeout(() => { if (token === renderToken) renderDay(token) }, 2500); return }
+  if (dayShown === JSON.stringify(day) || view.querySelector('.mail-reply textarea:focus') || picking()) { pollTimer = setTimeout(() => { if (token === renderToken) renderDay(token) }, 2500); return }
   drawDay(day, token)
 }
 
@@ -1573,8 +1653,8 @@ function drawDay(day, token) {
       h('p', {}, 'Buddy looks at the week ahead and tells you what clashes, where you have no break, and what could move and to when. It writes the message for you to send.'),
       h('p', { class: 'hint' }, 'It only reads. It never moves, accepts, declines or sends anything.'), adding))
   } else {
-    const from = h('input', { type: 'time', value: day.hours.start, 'aria-label': 'Start of your working day' })
-    const until = h('input', { type: 'time', value: day.hours.end, 'aria-label': 'End of your working day' })
+    const from = timePicker(day.hours.start, 'Start of your working day')
+    const until = timePicker(day.hours.end, 'End of your working day')
     const keep = () => act('/api/app/day/hours', { method: 'POST', body: JSON.stringify({ start: from.value, end: until.value }) })
     from.addEventListener('change', keep); until.addEventListener('change', keep)
     sections.push(h('section', { class: 'card' }, h('h2', {}, icon('calendar'), 'Calendars'),
