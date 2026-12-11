@@ -37,3 +37,11 @@ test('quiet at night and at weekends', () => {
   assert.equal(nextAlert({ clashes: [clash] }, {}, sat), null); assert.equal(nextAlert({ emails: [email] }, {}, sat).kind, 'email')
   assert.equal(nextAlert({ soon: [soon] }, { alerts: { soon: false } }, now), null, 'meetings can be left out')
 })
+
+test('notes to check are told at any hour, but not in a meeting, and go to their page', () => {
+  const night = new Date(2026, 11, 12, 22, 0).getTime(), news = { share: [{ id: 'share:a', meeting: 'a' }] }
+  const one = nextAlert(news, {}, night)
+  assert.deepEqual([one.kind, one.page, one.ids], ['share', '#/meetings/a', ['share:a']]); assert.match(one.text, /Nobody else has them/)
+  assert.equal(nextAlert({ ...news, busy: true }, {}, night), null)
+  assert.equal(nextAlert({ share: [{ id: 'share:a', meeting: 'a' }, { id: 'share:b', meeting: 'b' }] }, {}, night).page, '#/')
+})

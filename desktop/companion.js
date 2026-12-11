@@ -71,7 +71,7 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
     const now = await latestNews(records)
     if (!now || closed || !alerting()) return
     const busyNow = now.busy || records.some(m => ['joining', 'recording'].includes(m.status))
-    const tellThem = a => notify({ title: a.title, text: a.text, silent: busyNow || alerts.sound === false, click: () => openPage('#/day') })
+    const tellThem = a => notify({ title: a.title, text: a.text, silent: busyNow || alerts.sound === false, click: () => openPage(a.page || '#/day') })
     const brief = busyNow ? null : await morningBrief()
     if (closed || !alerting()) return
     if (brief) {

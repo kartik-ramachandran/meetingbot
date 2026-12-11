@@ -18,13 +18,14 @@ function dayName(t, now) {
 /** The whole news as items, most pressing first: { id, kind, … }. */
 export const itemsOf = news => [
   ...(news?.soon || []).map(x => ({ ...x, kind: 'soon' })),
+  ...(news?.share || []).map(x => ({ ...x, kind: 'share' })),
   ...(news?.emails || []).map(x => ({ ...x, kind: 'email' })).sort((a, b) => Number(b.urgent) - Number(a.urgent)),
   ...(news?.clashes || []).map(x => ({ ...x, kind: 'clash' })),
 ]
 
 /** Nights are quiet but for a meeting about to start; weekends, but for that and what is urgent. */
 export function welcome(item, now) {
-  if (item.kind === 'soon') return true
+  if (item.kind === 'soon' || item.kind === 'share') return true      // a meeting of theirs, just now
   const d = new Date(now)
   if (d.getHours() < 8 || d.getHours() >= 20) return false
   return ![0, 6].includes(d.getDay()) || item.urgent === true
@@ -41,7 +42,7 @@ export function nextAlert(news, state, now = Date.now()) {
   if (!due.length) return null
   const kind = due[0].kind
   const some = kind === 'soon' ? [due[0]] : due.filter(i => i.kind === kind)
-  return { ids: some.map(i => i.id), kind, ...words(kind, some, now) }
+  return { ids: some.map(i => i.id), kind, page: kind !== 'share' ? '#/day' : some.length === 1 ? `#/meetings/${some[0].meeting}` : '#/', ...words(kind, some, now) }
 }
 
 function words(kind, some, now) {
@@ -50,6 +51,8 @@ function words(kind, some, now) {
     const mins = Math.max(1, Math.round((Date.parse(first.start) - now) / 60_000))
     return { title: `Meeting in ${mins} min`, text: `“${first.title}” is about to start.` }
   }
+  if (kind === 'share') return n === 1 ? { title: 'Your notes are ready to check', text: 'Nobody else has them yet. Click to look them over and share them.' }
+    : { title: `Notes from ${n} meetings to check`, text: 'Nobody else has them yet. Click to look them over and share them.' }
   if (kind === 'email') {
     const today = some.filter(i => i.urgent).length
     const who = [...new Set(some.map(i => person(i.from)))]

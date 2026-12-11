@@ -469,7 +469,8 @@ and [OpenAI speech to text](https://developers.openai.com/api/docs/guides/speech
   `TASK_DRAIN_MS` (10 minutes) for work still running before it exits.
 - **Leaves when told.** Say "Buddy, you can leave" (with the live voice on), or
   write it in the meeting chat. It also leaves by itself when the meeting ends
-  or everyone else has gone. Either way it posts the notes on its way out.
+  or everyone else has gone. It never sends the notes to anyone by itself: you
+  look them over, change them and share them (Check and share).
 - **Says hello** when it arrives, so everyone knows it is there and how to use it.
 - **Goes to several meetings, now or later.** Paste several links at once, each
   joining now or at a time you pick, and each either talking back or taking

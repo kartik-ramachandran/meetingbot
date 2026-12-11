@@ -185,10 +185,9 @@ async function main() {
       let posted = false, wanted = true
       if (inCall && !page.isClosed()) {
         try {
-          console.log('[bot] writing the notes before leaving')
           const written = await fetchNotes({ apiBase: API_BASE, meetingId: MEETING_ID, token: BOT_TOKEN, ms: asked ? 60_000 : 180_000 })
           if (!written) console.log('[chat] the notes were not ready in time')
-          else if (!written.post) { wanted = false; console.log('[chat] posting notes is switched off in Settings') }
+          else if (!written.post) { wanted = false; console.log('[chat] the notes wait for whoever sent me to look them over') }
           else if (!written.text) { wanted = false; console.log('[chat] no notes to post') }
           else posted = await postToChat(page, platformOf(MEETING_URL), written.text)
         } catch (e) {

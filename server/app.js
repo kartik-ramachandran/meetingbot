@@ -50,6 +50,8 @@ import { importChat, readImportedChat, removeChat } from './teamschat.js'
 import { LIVE_WORK_HERE, BLOB, HOSTED, LAUNCHER } from './config.js'
 import { leaving } from './consent.js'
 import * as connections from './connections.js'
+import * as share from './share.js'
+import { readTasks } from './tasks.js'
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 
@@ -349,7 +351,9 @@ async function meetingDetail(res, rec) {
   const chat = await readImportedChat(rec.id)
   const transcriptTurns = await readTranscriptWithReplies(rec.id, rec)
   const [meetingChat, screens] = await Promise.all([readMeetingChat(rec.id), readScreens(rec.id)])
-  return send(res, 200, { ...store.publicView(rec), transcript, transcriptTurns, summary, attendees, requested, conversation, chat, meetingChat, screens })
+  // Work it was asked for that nobody but their owner has (tasks.js).
+  const work = await Promise.all((await readTasks(rec.id).catch(() => [])).filter(t => t.status === 'kept' && t.file).map(async t => ({ asked: t.request, text: await files.readText(rec.id, t.file).catch(() => null) })))
+  return send(res, 200, { ...store.publicView(rec), transcript, transcriptTurns, summary, attendees, requested, conversation, chat, meetingChat, screens, work: work.filter(w => w.text) })
 }
 
 async function meetingLog(res, rec) {
@@ -703,7 +707,7 @@ export async function handleApp(req, res, { port }) {
   if (pathname === '/api/app/brief' && req.method === 'GET') return send(res, 200, await pa.morning(user, inbox.tally(user)))
 
   // What Buddy speaks up about by itself (desktop/alerts.js).
-  if (pathname === '/api/app/alerts' && req.method === 'GET') return send(res, 200, { ...pa.alerts(user), emails: inbox.alerts(user) })
+  if (pathname === '/api/app/alerts' && req.method === 'GET') return send(res, 200, { ...pa.alerts(user), emails: inbox.alerts(user), share: share.waiting(await store.list({ ownerId: user.local ? null : user.id })) })
 
   // Places Buddy can look things up (connections.js). Each person's are their own.
   if (pathname === '/api/app/connections' && req.method === 'GET') return send(res, 200, connections.list(user))
@@ -781,7 +785,7 @@ export async function handleApp(req, res, { port }) {
     return res.end(jpeg)
   }
 
-  const m = /^\/api\/app\/meetings\/([^/]+)(?:\/(log|stop|retry|chat|notes))?$/.exec(pathname)
+  const m = /^\/api\/app\/meetings\/([^/]+)(?:\/(log|stop|retry|chat|notes|share))?$/.exec(pathname)
   if (m) {
     const rec = store.ID_PATTERN.test(m[1]) ? await store.get(m[1]) : null
     // Someone else's meeting looks exactly like one that does not exist.
@@ -793,6 +797,15 @@ export async function handleApp(req, res, { port }) {
     if (action === 'stop' && req.method === 'POST') return stopMeeting(res, rec)
     if (action === 'retry' && req.method === 'POST') return retryMeeting(res, rec, port, user)
     if (action === 'chat') return chatAction(req, res, rec, user)
+    // What would be shared, changes to it, and the yes or no (share.js).
+    if (action === 'share' && req.method === 'GET') return send(res, 200, await share.preview(rec))
+    if (action === 'share' && (req.method === 'PUT' || req.method === 'POST')) {
+      let body
+      try { body = JSON.parse((await readBody(req, 256 * 1024)).toString('utf8') || '{}') } catch { throw fail(400, 'That request was not valid JSON.') }
+      if (req.method === 'POST') return send(res, 200, await share.answer(rec, body))
+      await share.keepDraft(rec, body.text)
+      return send(res, 200, { ok: true })
+    }
     if (action === 'notes' && req.method === 'POST') return rewriteNotes(res, rec)
   }
 

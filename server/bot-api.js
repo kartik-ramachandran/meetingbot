@@ -9,7 +9,7 @@
 //   POST /api/meetings/bot/:id/thread     the meeting chat's id (for posting after the meeting)
 //   POST /api/meetings/bot/:id/posted     whether the bot managed to post the notes
 //   POST /api/meetings/bot/:id/wrapup     write the notes now; the bot is about to leave
-//   GET  /api/meetings/bot/:id/notes      wait for them, as text for the meeting chat
+//   GET  /api/meetings/bot/:id/notes      anything to post in the chat as it goes (never the notes: see share.js)
 //   GET  /api/meetings/bot/:id/outbox     wait for something to post in the meeting chat (work it was asked to do)
 //   POST /api/meetings/bot/:id/outbox     { id, ok }: whether it posted it
 //   POST /api/meetings/bot/:id/asked      whether it managed to ask, in the chat, if everyone is happy to be recorded
@@ -25,7 +25,6 @@ import path from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import * as store from './store.js'
 import { queueTranscription, transcribed, finish, waitForSpeech, queueUtterance, listenForNo, readSummary, screenSeen, writeRecap } from './pipeline.js'
-import { postNotesLater } from './post-notes.js'
 import * as settings from './settings.js'
 import { describeScreen } from './vision.js'
 import { chatText } from './chat-format.js'
@@ -318,14 +317,11 @@ async function handleBot(req, res, meetingId, action) {
       return send(res, 200, { ok: true })
     }
 
-    // POST …/posted — whether the notes reached the meeting chat. If not
-    // (the meeting was ended for everyone, which removes the bot at once),
-    // post them as the person who sent it, once they are written.
+    // POST …/posted — whether what it had to post reached the meeting chat.
     if (action === 'posted') {
       let ok = false
       try { ok = JSON.parse((await readBody(req, 4096)).toString('utf8')).ok === true } catch { /* ignore */ }
-      await store.update(meetingId, { notesPosted: ok })
-      if (!ok && !rec?.declined) postNotesLater(meetingId).catch(e => console.error(`[chat]  ${meetingId} — could not post the notes afterwards: ${e.message}`))
+      if (ok && !rec?.declined) await store.update(meetingId, { notesPosted: ok })
       return send(res, 200, { ok: true })
     }
 
@@ -340,20 +336,10 @@ async function handleBot(req, res, meetingId, action) {
       return send(res, 202, { ok: true })
     }
 
-    // GET …/notes — the notes, once written (waits up to 25 s; 204 if not yet).
-    if (action === 'notes') {
-      // Told no: what it posts as it goes is a goodbye.
-      if (rec?.declined) return send(res, 200, { post: true, text: farewell })
-      const until = Date.now() + 25000
-      let now = await store.get(meetingId)
-      while (now?.status === 'summarising' && Date.now() < until && !res.destroyed) {
-        await new Promise(r => setTimeout(r, 1500))
-        now = await store.get(meetingId)
-      }
-      if (!now || now.status === 'summarising') { res.writeHead(204); return res.end() }
-      const summary = await readSummary(meetingId)
-      return send(res, 200, { post: settings.get().postNotes !== false, text: summary ? notesForChat(summary, now.botName) : null })
-    }
+    // GET …/notes — what the bot should post in the chat as it goes. Not the
+    // notes: those are the owner's to look over and share (share.js). Only, if
+    // it was told no at the start, a goodbye.
+    if (action === 'notes') return send(res, 200, rec?.declined ? { post: true, text: farewell } : { post: false, text: null })
 
     if (action === 'fail') {
       const body = (await readBody(req)).toString('utf8')

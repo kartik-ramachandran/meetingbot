@@ -17,6 +17,7 @@ import { mentions, namePattern, extractRequests, converse } from './requests.js'
 import { synthesize } from './tts.js'
 import * as store from './store.js'
 import * as files from './files.js'
+import * as settings from './settings.js'
 import { HOSTED } from './config.js'
 import { participantNames, attributeTranscript, nameTheOnlyPerson, transcriptLine } from './speakers.js'
 import { startTasks } from './tasks.js'
@@ -552,7 +553,9 @@ async function writeNotes(meetingId) {
     }
     await files.writeText(meetingId, 'summary.md', result.text + '\n')
     console.log(`[sum]   ${meetingId} — summarised by ${result.provider}\n\n${result.text}\n`)
-    await store.update(meetingId, { status: 'done', summaryProvider: result.provider })
+    // For their owner to look over, change and share: nobody else is sent them (share.js).
+    await files.writeText(meetingId, 'share.txt', '').catch(() => {})
+    await store.update(meetingId, { status: 'done', summaryProvider: result.provider, ...(settings.get().postNotes !== false && rec?.share !== 'shared' ? { share: 'waiting' } : {}) })
   } catch (e) {
     console.error(`[sum]   ${meetingId} failed: ${e.message}`)
     await store.update(meetingId, { status: 'done', summaryError: e.message })

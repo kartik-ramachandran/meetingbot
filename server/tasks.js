@@ -10,10 +10,9 @@
 //   - the bot is still in the call: the bot posts it in the meeting chat. It
 //     collects it from GET /api/meetings/bot/:id/outbox and says whether it
 //     managed to (POST …/outbox).
-//   - the bot has gone, or could not post it: posted in the meeting chat
-//     through Microsoft Graph as the person who sent Buddy, the way the notes
-//     are (see post-notes.js).
-//   - neither is possible: kept with the meeting's files (task-001.md …).
+//   - the bot has gone, or could not post it: kept with the meeting (task-001.md
+//     …), and on its page for whoever sent Buddy. Nothing is shared after a
+//     meeting but by them (share.js).
 //
 // Each meeting keeps a log of its tasks in tasks.jsonl, a line per change.
 // Hosted, the meeting runner waits for tasks still running before it exits
@@ -36,8 +35,7 @@ import * as store from './store.js'
 import * as files from './files.js'
 import { ask } from './summarise.js'
 import { extractRequests, mentions } from './requests.js'
-import { chatText, chatHtml, escapeHtml } from './chat-format.js'
-import { AUTH } from './config.js'
+import { chatText } from './chat-format.js'
 
 const env = process.env
 const MAX_CONCURRENT = Math.max(1, Number(env.TASK_MAX_CONCURRENT) || 2)
@@ -310,15 +308,6 @@ export async function drainTasks(ms) {
 
 // --- Delivering -----------------------------------------------------------------
 
-async function graphPost(rec, html) {
-  const { graph } = await import('./auth.js')
-  await graph({ id: rec.ownerId }, `/v1.0/chats/${encodeURIComponent(rec.chatThreadId)}/messages`, {
-    method: 'POST',
-    body: { body: { contentType: 'html', content: html } },
-  })
-}
-
-/** The result into the meeting chat: through the bot while it is there, else through Graph. */
 async function deliver(meetingId, task, markdown, { deps = {}, failed = false } = {}) {
   const rec = await store.get(meetingId).catch(() => null)
   const botName = rec?.botName || 'Buddy'
@@ -328,20 +317,8 @@ async function deliver(meetingId, task, markdown, { deps = {}, failed = false } 
       : `${botName}, as asked: ${asked}\n\n${chatText(markdown, { limit: 6000, more: `(The rest is in ${botName}.)` })}`
     if (await offerToBot(meetingId, text, { ms: deps.takeMs || BOT_TAKE_MS })) return { via: 'meeting-chat' }
   }
-  const why = !rec ? 'the meeting is gone'
-    : !AUTH ? 'Microsoft sign-in is not set up'
-    : rec.ownerId === 'local' ? 'nobody signed in sent Buddy to this meeting'
-    : !rec.chatThreadId ? 'the bot never saw the meeting chat’s id'
-    : null
-  if (why) return { via: null, why }
-  const html = failed ? chatHtml(markdown)
-    : `<p><b>${escapeHtml(botName)}</b>, as asked: ${escapeHtml(asked)}</p>${chatHtml(markdown)}`
-  try {
-    await (deps.graphPost || graphPost)(rec, html)
-    return { via: 'graph' }
-  } catch (e) {
-    return { via: null, why: `posting through Microsoft Graph failed: ${e.message.slice(0, 200)}` }
-  }
+  // Not in the meeting any more: theirs to share.
+  return { via: null, why: rec ? 'Buddy had left the meeting' : 'the meeting is gone' }
 }
 
 // --- Starting -------------------------------------------------------------------

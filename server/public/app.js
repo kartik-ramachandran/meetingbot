@@ -156,6 +156,7 @@ function duration(fromIso, toIso) {
 }
 
 function pill(m) {
+  if (m.status === 'done' && m.share === 'waiting') return h('span', { class: 'pill wait' }, icon('send'), 'Check and share')
   const s = statusOf(m)
   return h('span', { class: `pill ${s.tone}` }, icon(m.status in STATUS ? m.status : 'info'), s.label)
 }
@@ -839,8 +840,10 @@ function meetingHead(m) {
     const rec = await post('retry', b)
     if (rec) location.hash = `#/meetings/${rec.id}`
   }))
+  const toShare = m.summary && m.status === 'done'
+  if (toShare) actions.push(act('mh-main', 'send', m.share === 'shared' ? 'Share again' : 'Check and share', () => shareDialog(m)))
   if (m.summary) actions.push(
-    act('mh-main', 'copy', 'Copy notes', async () => { try { await navigator.clipboard.writeText(m.summary); toast('Notes copied') } catch { toast('Couldn’t copy — select the text instead') } }),
+    act(toShare ? 'mh-quiet' : 'mh-main', 'copy', 'Copy notes', async () => { try { await navigator.clipboard.writeText(m.summary); toast('Notes copied') } catch { toast('Couldn’t copy — select the text instead') } }),
     act('mh-quiet', 'download', 'Download', () => download(`meeting-notes-${m.id}.md`, m.summary)))
 
   const place = PLATFORMS[m.platform] || { name: 'Meeting', icon: 'meetings' }
@@ -992,9 +995,98 @@ function notesPanel(m) {
   const posted = m.notesPosted === true
     ? h('p', { class: 'hint' }, icon('chats'), m.notesPostedBy === 'graph' ? ' Posted in the meeting chat after the meeting.' : ' Posted in the meeting chat.')
     : m.notesPostError ? h('p', { class: 'hint' }, icon('chats'), ` Not posted in the meeting chat: ${m.notesPostError}. Copy them from here to share.`) : null
+  for (const w of m.work || []) {
+    const copy = h('button', { class: 'secondary small', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(w.text); toast('Copied') } catch { toast('Couldn’t copy — select the text instead') } } }, icon('copy'), 'Copy')
+    main.push(card('nt-work', 'note', 'Work you asked for', h('p', { class: 'hint' }, `“${w.asked}”. Only you have this.`), markdown(w.text), h('div', { class: 'row' }, copy)))
+  }
   if (reminder) (side.length ? side : main).push(reminder)
-  return h('div', { class: 'nts' }, posted,
+  return h('div', { class: 'nts' }, posted, shareBar(m),
     h('div', { class: `nt-grid${side.length && main.length ? '' : ' one'}` }, main.length > 0 && h('div', {}, main), side.length > 0 && h('div', {}, side)))
+}
+
+/** Where sharing the notes has got to. */
+function shareBar(m) {
+  if (m.status !== 'done' || !m.share) return null
+  const button = (cls, sign, label, work) => h('button', { class: cls, type: 'button', onclick: work }, icon(sign), label)
+  if (m.share === 'waiting') return h('section', { class: 'sb', 'aria-label': 'Sharing' }, h('span', { class: 'sb-sign' }, icon('lock')),
+    h('div', {}, h('strong', {}, 'Only you have these'), h('p', {}, 'See what everyone would get, change anything, and share it when you’re happy.')),
+    h('div', { class: 'sb-acts' }, button('call-yes', 'send', 'Check and share', () => shareDialog(m)), button('call-no', 'remove', 'Keep to myself', () => shareAnswer(m, { how: 'none' }))))
+  const how = { chat: 'in the meeting’s chat', copied: 'by copying them', email: 'by email' }[m.sharedHow] || ''
+  return h('p', { class: 'sb-done' }, icon(m.share === 'shared' ? 'done' : 'lock'), m.share === 'shared' ? `You shared these ${how}, ${when(m.sharedAt).replace('Today, ', 'today at ')}.` : 'You’re keeping these to yourself.')
+}
+
+async function shareAnswer(m, body) {
+  const r = await api(`/api/app/meetings/${m.id}/share`, { method: 'POST', body: JSON.stringify(body) }).catch(e => { toast(e.message); return null })
+  if (r) { meetingShown = null; route() }
+  return r
+}
+
+/** What everyone would get, to look over, change, and say yes or no to. */
+async function shareDialog(m) {
+  let p
+  try { p = await api(`/api/app/meetings/${m.id}/share`) } catch (e) { toast(e.message); return }
+  const box = h('textarea', { class: 'sh-text', id: 'sh-text', 'aria-label': 'What will be shared', spellcheck: 'true' })
+  const block = part => part.text
+  box.value = p.draft || [p.heading, ...p.parts.filter(x => x.on).map(block)].join('\n\n')
+  const note = h('span', { class: 'sh-note', role: 'status' })
+  // Kept as it is changed, so closing this loses nothing.
+  let timer = null
+  const changed = () => {
+    for (const c of chips.children) c.setAttribute('aria-pressed', String(box.value.includes(p.parts[c.dataset.n].text)))
+    note.textContent = 'Saving…'
+    clearTimeout(timer)
+    timer = setTimeout(async () => { try { await api(`/api/app/meetings/${m.id}/share`, { method: 'PUT', body: JSON.stringify({ text: box.value }) }); note.textContent = 'Saved. Nothing’s been shared.' } catch (e) { note.textContent = e.message } }, 700)
+  }
+  box.addEventListener('input', changed)
+  const chips = h('div', { class: 'sh-chips', role: 'group', 'aria-label': 'Parts to include' }, p.parts.map((part, n) => h('button', { type: 'button', 'data-n': n, 'aria-pressed': String(box.value.includes(part.text)), onclick: () => {
+    if (box.value.includes(part.text)) box.value = box.value.replace(part.text, '').replace(/\n{3,}/g, '\n\n').trim()
+    else if (box.value.includes(part.text.split('\n')[0])) { toast('You’ve changed that part, so edit it in the box.'); box.focus(); return }
+    else {
+      // Back where it belongs: after the last part before it that is still there.
+      const before = p.parts.slice(0, n).reverse().find(x => box.value.includes(x.text))
+      box.value = before ? box.value.replace(before.text, () => `${before.text}\n\n${part.text}`) : `${box.value.trim()}\n\n${part.text}`
+    }
+    changed()
+  } }, icon('check'), part.title)))
+  const done = () => { clearTimeout(timer); dialog.close() }
+  const copy = async () => { try { await navigator.clipboard.writeText(box.value); return true } catch { box.select(); toast('Couldn’t copy. Press Ctrl+C.'); return false } }
+  const empty = () => { if (box.value.trim()) return false; toast('There’s nothing in it to share.'); box.focus(); return true }
+  const share = h('button', { class: 'primary', type: 'button' }, icon('send'), p.canPost ? 'Share in the meeting’s chat' : p.chatUrl ? 'Copy, and open the chat' : 'Copy to share')
+  share.addEventListener('click', async () => {
+    if (empty()) return
+    share.disabled = true
+    clearTimeout(timer)
+    if (p.canPost) { if (await shareAnswer(m, { how: 'chat', text: box.value })) { toast('Shared in the meeting’s chat.'); done(); return } }
+    else if (await copy() && await shareAnswer(m, { how: 'copied', text: box.value })) { if (p.chatUrl) window.open(p.chatUrl, '_blank', 'noopener'); toast(p.chatUrl ? 'Copied. Paste it in the chat.' : 'Copied. Paste it wherever you like.'); done(); return }
+    share.disabled = false
+  })
+  const email = h('button', { class: 'secondary', type: 'button' }, icon('email'), 'Email it')
+  email.addEventListener('click', async () => {
+    if (empty()) return
+    const [first, ...rest] = box.value.split('\n'), long = box.value.length > 1500
+    if (long && !await copy()) return
+    if (!await shareAnswer(m, { how: 'email', text: box.value })) return
+    done()
+    // A long one does not fit in the link that starts an email.
+    toast(long ? 'Copied. Paste it into the email.' : 'Opening your email…')
+    location.href = `mailto:?subject=${encodeURIComponent(first.slice(0, 120))}&body=${encodeURIComponent(long ? '' : rest.join('\r\n').trim())}`
+  })
+  const reset = h('button', { class: 'sh-reset', type: 'button' }, icon('retry'), 'Start again')
+  reset.addEventListener('click', () => { if (!confirm('Put it back to Buddy’s notes? Your changes here are lost.')) return; box.value = [p.heading, ...p.parts.filter(x => x.on).map(block)].join('\n\n'); changed() })
+  const dialog = h('dialog', { class: 'look sh', 'aria-labelledby': 'sh-title' }, h('div', { class: 'look-in' },
+    h('div', { class: 'look-top' }, h('div', {}, h('h2', { id: 'sh-title' }, 'Check before you share'), h('p', {}, 'This is exactly what people will see. Change anything you like.')),
+      h('button', { class: 'cal-close', type: 'button', 'aria-label': 'Close', onclick: () => dialog.close() }, icon('remove'))),
+    chips, box,
+    h('div', { class: 'sh-under' }, note, reset),
+    h('div', { class: 'sh-acts' }, share, email, h('button', { class: 'secondary', type: 'button', onclick: async () => { if (await shareAnswer(m, { how: 'none' })) done() } }, icon('lock'), 'Keep to myself')),
+    !p.canPost && h('p', { class: 'hint' }, p.chatUrl ? 'Buddy has left, so it can’t post in the chat itself. You paste it, so it comes from you.' : 'Buddy copies it for you to paste in the chat, so it comes from you.')))
+  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close() })
+  dialog.addEventListener('close', () => dialog.remove())
+  document.body.append(dialog)
+  dialog.showModal()
+  box.scrollTop = 0
+  box.setSelectionRange(0, 0)
+  box.focus({ preventScroll: true })
 }
 
 function noteReminder(m) {
@@ -1736,7 +1828,7 @@ function costCard(s, token, errorBox) {
     h('p', { class: 'hint' }, `Estimates from list prices (USD, ${c.pricesAsOf}), ${c.workingDays} working days a month, plus a flat amount for hosting this app. Transcribing after the meeting would halve the transcript cost but needs Azure batch transcription, which isn't set up.`))
 }
 
-/** What Buddy does as it leaves: post the notes in the meeting's chat. */
+/** What Buddy does in meetings, and with the notes after. */
 function afterMeetingCard(s, token, errorBox) {
   const post = h('input', { type: 'checkbox', role: 'switch', checked: s.postNotes })
   post.addEventListener('change', () => saveSetting({ postNotes: post.checked }, token, errorBox))
@@ -1752,9 +1844,9 @@ function afterMeetingCard(s, token, errorBox) {
         h('div', { class: 'hint' }, 'Slides and documents shown in the meeting go into the notes, even when nobody reads them out.'))),
     h('p', { class: 'hint' }, 'The meeting’s chat is always read and included in the notes.'),
     h('label', { class: 'check' }, post,
-      h('span', {}, h('strong', {}, 'Post the notes in the meeting chat'),
-        info('As Buddy leaves (when everyone else has left, when you press Stop, or at its time limit), it writes the notes and posts them in the meeting’s chat: the summary, decisions and action items. That takes about a minute, during which it stays in the meeting. If the organiser ends the meeting for everyone, Buddy is removed at once and cannot post them itself: with Microsoft sign-in set up, Buddy posts them afterwards as the person who sent it, the way Copilot’s recap arrives. During the meeting anyone can also say or write “Buddy, recap” to have the notes so far posted straight away. The full transcript stays here in Buddy.', 'posting the notes'),
-        h('div', { class: 'hint' }, 'Everyone in the meeting gets the summary, decisions and action items without asking for them.'))))
+      h('span', {}, h('strong', {}, 'Ask me to share the notes'),
+        info('When the notes are written, Buddy lets you know. You see exactly what people would get, change anything or leave parts out, and share it. Nothing is ever sent by itself, whether this is on or off.', 'sharing the notes'),
+        h('div', { class: 'hint' }, 'After each meeting, you check them and change anything first. Nobody gets them until you say so.'))))
 }
 
 /** A voice dropdown with a play button, filled in once the list arrives. */
@@ -2581,7 +2673,7 @@ async function renderHelp(token) {
         h('span', {}, 'Press ', h('strong', {}, 'Stop'), ' to make it leave. It also leaves by itself when the meeting ends.'),
         h('span', {}, 'A minute or so after it leaves, the ', h('strong', {}, 'Notes'), ' tab has a summary, decisions and action items. Copy or download them from there.'),
         h('span', {}, h('strong', {}, 'It asks first. '), 'When it’s let in, Buddy asks whether everyone is happy to be recorded: out loud if it’s talking in that meeting, and in the chat either way. Anyone can say or type ', h('strong', {}, '“Buddy, please leave the meeting”'), ' at any time and it goes. In the first 5 minutes that means nothing is kept; after that, the notes up to then are.'),
-        h('span', {}, 'It also posts the notes in the ', h('strong', {}, 'meeting’s chat'), ' as it leaves (when everyone else has gone, or you press Stop), so everyone gets them. If the organiser ends the meeting for everyone, it is removed at once; with Microsoft sign-in set up, Buddy then posts them afterwards as you. Say or write “Buddy, recap” at any point to get the notes so far in the chat, before anyone ends the meeting.'),
+        h('span', {}, h('strong', {}, 'You share the notes. '), 'Buddy never sends them to anyone by itself. When they’re written you get a notification: press ', h('strong', {}, 'Check and share'), ' to see exactly what people would get, change anything, leave parts out, and share it or keep it to yourself.'),
         h('span', {}, 'What people write in the meeting’s chat is read as the meeting goes and included in the notes; it’s on the ', h('strong', {}, 'Chat'), ' tab.'),
         h('span', {}, 'What’s shared on screen (slides, documents) is read each time it changes and included in the notes, under “What was shown”; the pictures are on the ', h('strong', {}, 'Screen'), ' tab. When it talks back, you can ask it about what’s on screen. Turn this off in Settings.'),
       )),
@@ -2658,7 +2750,7 @@ async function renderHelp(token) {
         h('span', {}, h('strong', {}, 'Talking back: '), 'on or off by default, the voice, and how much of the meeting it remembers when it answers.'),
         h('span', {}, h('strong', {}, 'One Buddy per meeting: '), 'sending Buddy to a meeting it’s already in opens that one instead.'),
         h('span', {}, h('strong', {}, 'Connections: '), 'places Buddy can look things up for you: your AI gateway, Zapier or any MCP server. Add its address and key, then ask, by talking to the robot: “what’s our refund policy?” It only looks; it never uses anything that could change or send something. It’s for your own questions until you switch on Use it in meetings, as anyone there can ask and everyone hears the answer. What it finds goes to your AI service.'),
-        h('span', {}, h('strong', {}, 'In meetings: '), 'whether it reads what’s shared on screen, and whether it posts the notes in the meeting’s chat as it leaves.'),
+        h('span', {}, h('strong', {}, 'In meetings: '), 'whether it reads what’s shared on screen, and whether it asks you to share the notes afterwards.'),
       )),
 
     helpSection('setup', 'key', 'What Buddy needs (for whoever sets it up)',

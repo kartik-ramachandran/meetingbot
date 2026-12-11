@@ -5,8 +5,7 @@ import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-// Before anything reads them: files in a scratch folder, and Microsoft sign-in
-// "set up", so posting through Graph is possible (Graph itself is faked).
+// Before anything reads them: files in a scratch folder.
 const dir = await mkdtemp(path.join(tmpdir(), 'tasks-'))
 Object.assign(process.env, { OUT_DIR: dir, SETTINGS_FILE: path.join(dir, 'settings.json'), MS_CLIENT_ID: 'test-only' })
 const store = await import('./store.js')
@@ -65,29 +64,21 @@ test('work asked for while the bot is in the call is posted by the bot, made fro
   assert.deepEqual(await tasks.startTasks(rec.id, [{ text: 'draft a rollout plan for the API freeze.' }], { deps: { ask: fakeAsk() } }), [])
 })
 
-test('after the meeting, the work is posted through Graph as the person who sent Buddy', async () => {
-  const rec = await meeting({ status: 'done', owner: { id: 'user-1', tenantId: 'tenant-1', name: 'Kartik' }, chatThreadId: '19:abc@thread.v2' })
-  const posted = []
-  await tasks.startTasks(rec.id, [{ text: 'Write up the decisions <for> the board' }],
-    { deps: { ask: fakeAsk(), graphPost: async (r, html) => posted.push({ owner: r.ownerId, thread: r.chatThreadId, html }) } })
+test('after the meeting, the work is kept for whoever sent Buddy: nothing is posted', async () => {
+  const rec = await meeting({ status: 'done', owner: { id: 'user-1', tenantId: 'tenant-1', name: 'Sam' }, chatThreadId: '19:abc@thread.v2' })
+  await tasks.startTasks(rec.id, [{ text: 'Write up the decisions <for> the board' }], { deps: { ask: fakeAsk() } })
   await tasks.drainTasks(5000)
-  assert.equal(posted.length, 1)
-  assert.equal(posted[0].owner, 'user-1')
-  assert.equal(posted[0].thread, '19:abc@thread.v2')
-  assert.match(posted[0].html, /^<p><b>Buddy<\/b>, as asked: Write up the decisions &lt;for&gt; the board<\/p>/)
-  assert.match(posted[0].html, /<li>Tell the lenders<\/li>/)
-  assert.equal((await tasks.readTasks(rec.id))[0].via, 'graph')
+  const [task] = await tasks.readTasks(rec.id)
+  assert.deepEqual([task.status, task.via, task.why], ['kept', null, 'Buddy had left the meeting'])
+  assert.equal(await readFile(path.join(store.meetingDir(rec.id), 'task-001.md'), 'utf8'), `${RESULT}\n`)
 })
 
-test('a bot that never collects the work: it goes through Graph instead', async () => {
+test('a bot that never collects the work: it is kept too', async () => {
   const rec = await meeting({ owner: { id: 'user-2', tenantId: 'tenant-1' }, chatThreadId: '19:def@thread.v2' })
-  const posted = []
-  await tasks.startTasks(rec.id, [{ text: 'Outline the migration' }],
-    { deps: { ask: fakeAsk(), takeMs: 50, graphPost: async (r, html) => posted.push(html) } })
+  await tasks.startTasks(rec.id, [{ text: 'Outline the migration' }], { deps: { ask: fakeAsk(), takeMs: 50 } })
   await botCollects(rec.id)                // "on it"; then it stops collecting
   await tasks.drainTasks(5000)
-  assert.equal(posted.length, 1)
-  assert.equal((await tasks.readTasks(rec.id))[0].via, 'graph')
+  assert.equal((await tasks.readTasks(rec.id))[0].status, 'kept')
 })
 
 test('with nowhere to post it, the work is kept with the meeting, and says why', async () => {
@@ -97,7 +88,7 @@ test('with nowhere to post it, the work is kept with the meeting, and says why',
   const [task] = await tasks.readTasks(rec.id)
   assert.equal(task.status, 'kept')
   assert.equal(task.via, null)
-  assert.match(task.why, /nobody signed in/)
+  assert.match(task.why, /had left the meeting/)
   assert.equal(task.file, 'task-001.md')
 })
 
