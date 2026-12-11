@@ -52,6 +52,14 @@ export function askedToGo(text, botName = 'Buddy') {
     && !/\b(?:don['’]?t|do not|never|not)\s+(?:\w+\s+){0,2}leave\b/i.test(said)
 }
 
+// The whole of a message: said to nobody by name, but there is nobody else it could be for.
+const PLAIN_NO = /^(?:no[\s,.!-]+|sorry[\s,.!-]+|hi[\s,.!-]+|@\S+[\s,.!-]+)*(?:please\s+)?(?:(?:leave|exit)\s+(?:the|this|our)\s+(?:meeting|call)|please\s+leave|leave\s+please|(?:do not|don['’]?t)\s+record(?:\s+(?:me|us|this|the meeting|this meeting))?|no\s+recording|stop\s+recording)(?:[\s,]+(?:please|now|thanks|thank you))*[\s.!]*$/i
+
+/** Whether something typed in the meeting's chat tells it to go. */
+export function typedToGo(text, botName = 'Buddy') {
+  return askedToGo(text, botName) || PLAIN_NO.test(String(text || '').trim())
+}
+
 /**
  * Someone has told it to go. Resolves with { declined }: whether that was a
  * no to being recorded, so nothing is to be kept. `quiet` when whoever heard

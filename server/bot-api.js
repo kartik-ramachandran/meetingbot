@@ -12,6 +12,7 @@
 //   GET  /api/meetings/bot/:id/notes      wait for them, as text for the meeting chat
 //   GET  /api/meetings/bot/:id/outbox     wait for something to post in the meeting chat (work it was asked to do)
 //   POST /api/meetings/bot/:id/outbox     { id, ok }: whether it posted it
+//   POST /api/meetings/bot/:id/asked      whether it managed to ask, in the chat, if everyone is happy to be recorded
 //   POST /api/meetings/bot/:id/told       someone in the meeting told it to leave
 //   POST /api/meetings/bot/:id/stop       the bot left
 //   POST /api/meetings/bot/:id/fail       the bot could not do its job
@@ -32,7 +33,7 @@ import { tasksFromChat, waitForOutbox, ackOutbox, putBack } from './tasks.js'
 import { readBody, send } from './respond.js'
 import { normaliseSpeechContext, participantNames } from './speakers.js'
 import { HOSTED } from './config.js'
-import { toldToGo, keepNothing, farewell } from './consent.js'
+import { toldToGo, typedToGo, keepNothing, farewell } from './consent.js'
 
 // Meetings started from the web app each get their own token, issued at launch
 // and checked against that meeting alone. This shared value is only for a bot
@@ -83,7 +84,7 @@ function authorised(req, rec) {
   return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-const ROUTE = /^\/api\/meetings\/bot\/([^/]+)\/(chunk|stop|fail|speech|utterance|wrapup|notes|chat|screen|recap|thread|posted|outbox|told)(?:\?.*)?$/
+const ROUTE = /^\/api\/meetings\/bot\/([^/]+)\/(chunk|stop|fail|speech|utterance|wrapup|notes|chat|screen|recap|thread|posted|outbox|asked|told)(?:\?.*)?$/
 
 /** Handle the request if it is the bot's; false if it is not. */
 export async function handleBotRequest(req, res) {
@@ -133,6 +134,13 @@ async function handleBot(req, res, meetingId, action) {
     // POST …/told — someone wrote "Buddy, please leave" in the chat. The bot is
     // on its way out; this settles whether anything is kept (consent.js).
     if (action === 'told') return send(res, 200, await toldToGo(meetingId, { quiet: true }))
+
+    if (action === 'asked') {
+      let ok = false
+      try { ok = JSON.parse((await readBody(req, 4096)).toString('utf8')).ok === true } catch { /* ignore */ }
+      await store.update(meetingId, { askedInChat: ok })
+      return send(res, 200, { ok: true })
+    }
 
     // Told no: nothing more is taken in, whatever is still on its way.
     if (rec?.declined && ['chunk', 'chat', 'screen'].includes(action)) {
@@ -230,6 +238,13 @@ async function handleBot(req, res, meetingId, action) {
       let messages = []
       try { messages = JSON.parse((await readBody(req, 512 * 1024)).toString('utf8')).messages || [] } catch { return send(res, 400, { error: 'bad messages' }) }
       const at = new Date().toISOString()
+      // "Buddy, please leave the meeting": it goes, and what is kept is settled first.
+      const botName = rec?.botName || 'Buddy', itself = m => typeof m.from === 'string' && m.from.toLowerCase().startsWith(botName.toLowerCase())
+      if (messages.slice(0, 200).some(m => typeof m?.text === 'string' && !m.old && !itself(m) && typedToGo(m.text, botName))) {
+        const { declined } = await toldToGo(meetingId, { quiet: true })
+        if (declined) return send(res, 200, { ok: true, leave: true })
+        res.leave = true
+      }
       const lines = messages.slice(0, 200).filter(m => typeof m?.text === 'string' && m.text.trim()).map(m => JSON.stringify({
         at, from: typeof m.from === 'string' && m.from ? m.from.slice(0, 120) : 'Someone',
         ...(typeof m.time === 'string' ? { time: m.time.slice(0, 40) } : {}), text: m.text.slice(0, 4000),
@@ -239,9 +254,9 @@ async function handleBot(req, res, meetingId, action) {
         await appendFile(path.join(dir, 'meeting-chat.jsonl'), lines.join('\n') + '\n')
         console.log(`[chat]  ${meetingId} — ${lines.length} message(s) from the meeting chat`)
       }
-      send(res, 200, { ok: true })
+      send(res, 200, { ok: true, ...(res.leave ? { leave: true } : {}) })
       // "@Buddy draft the rollout plan": work to do, posted here when done.
-      tasksFromChat(meetingId, messages.slice(0, 200)).catch(e => console.error(`[task]  ${meetingId} — ${e.message}`))
+      tasksFromChat(meetingId, messages.slice(0, 200).filter(m => !m?.old)).catch(e => console.error(`[task]  ${meetingId} — ${e.message}`))
       return
     }
 

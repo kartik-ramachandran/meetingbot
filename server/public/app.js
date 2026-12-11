@@ -866,6 +866,7 @@ function meetingHead(m) {
 function meetingTrouble(m) {
   return [
     m.note && h('p', { class: 'alert warn' }, m.note),
+    m.status === 'recording' && m.askedInChat === false && h('p', { class: 'alert warn' }, m.talk ? 'Buddy asked out loud, but couldn’t post in the meeting’s chat. Please check everyone is happy to be recorded.' : 'Buddy couldn’t post in the meeting’s chat, so nobody has been asked yet. Please ask everyone whether they’re happy to be recorded.'),
     m.status === 'failed' && h('div', { class: 'alert bad' }, m.error || 'Buddy stopped without saying why.',
       // Let down at the door: that already says why.
       !m.notLetIn && m.platform !== 'here' && h('ul', {},

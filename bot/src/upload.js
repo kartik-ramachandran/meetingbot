@@ -98,10 +98,16 @@ export async function fetchNotes({ apiBase, meetingId, token, ms = 180000 }) {
   return null
 }
 
-/** New messages from the meeting's chat, as they are seen. */
+/** New messages from the meeting's chat, as they are seen. Its answer: { leave } when one of them told the bot to go. */
 export async function postChatMessages({ apiBase, meetingId, token, messages }) {
-  await post(`${apiBase}/api/meetings/bot/${meetingId}/chat`, token,
+  const res = await post(`${apiBase}/api/meetings/bot/${meetingId}/chat`, token,
     JSON.stringify({ messages }), { 'Content-Type': 'application/json' })
+  return res.json().catch(() => ({}))
+}
+
+/** Whether the bot managed to ask, in the chat, if everyone is happy to be recorded. */
+export async function reportAsked({ apiBase, meetingId, token, ok }) {
+  await post(`${apiBase}/api/meetings/bot/${meetingId}/asked`, token, JSON.stringify({ ok }), { 'Content-Type': 'application/json' })
 }
 
 /**

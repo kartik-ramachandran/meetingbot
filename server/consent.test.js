@@ -6,7 +6,7 @@ import path from 'node:path'
 
 const dir = mkdtempSync(path.join(tmpdir(), 'consent-'))
 Object.assign(process.env, { OUT_DIR: dir, BOT_LAUNCHER: 'process', SETTINGS_FILE: path.join(dir, 's.json') })
-const { askedToGo, toldToGo, keepNothing, question, leaving, ANSWER_MS } = await import('./consent.js')
+const { askedToGo, typedToGo, toldToGo, keepNothing, question, leaving, ANSWER_MS } = await import('./consent.js')
 const store = await import('./store.js')
 await store.init?.()
 test.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -16,6 +16,11 @@ test('told to leave, however it is said or heard', () => {
     'Hey Buddy, we’d like you to leave this meeting', 'Please leave the meeting, Buddy.', 'Notetaker, please leave the meeting', 'Sorry I’m not comfortable with that. Buddy, you can leave the meeting now.', 'Buddy, stop recording', 'Buddy, please don’t record this.', 'Buddies please leave the meeting']) assert.ok(askedToGo(yes), yes)
   for (const no of ['I have to leave the meeting at three', 'Buddy, don’t leave the meeting', 'Did Buddy leave the meeting?', 'When will Buddy leave the meeting?', 'I told Buddy to leave the meeting yesterday', 'Buddy, note that Sam will leave the meeting early', 'My buddy Tom left the call', 'Buddy, what did we decide?', 'Don’t leave the meeting, Buddy', 'Please leave it with me', '', null]) assert.ok(!askedToGo(no), String(no))
   assert.ok(askedToGo('Ada, please leave the meeting', 'Ada')); assert.ok(askedToGo('Meeting Notes, please leave the meeting', 'Meeting Notes'))
+})
+
+test('typed in the chat, it need not be by name', () => {
+  for (const yes of ['Buddy, please leave the meeting', 'please leave the meeting', 'Please leave', 'No, please leave the call', 'no recording please', 'Don’t record me', 'stop recording', '@Buddy please leave the meeting', 'No thanks. Buddy please leave']) assert.ok(typedToGo(yes), yes)
+  for (const no of ['I need to leave the meeting at 3', 'please leave it with me', 'No', 'no worries', 'Sam, can you stop recording your screen?', 'leave a note', 'Please don’t leave the meeting', 'Is it recording?', question('Buddy')]) assert.ok(!typedToGo(no), no)
 })
 
 test('a notetaker saying what to say is not someone saying it', () => {

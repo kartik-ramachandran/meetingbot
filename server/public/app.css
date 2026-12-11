@@ -781,7 +781,8 @@ input[type="radio"]:disabled { opacity: .45; cursor: not-allowed; }
 .heartbeat-log p { margin: 4px 0 0; }
 
 /* My day */
-.day-load { margin-left: 10px; font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.day-load { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 28px; margin-left: 10px; padding: 0 11px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: 13px; font-weight: 650; letter-spacing: 0; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+h2:has(> .day-load) { display: flex; align-items: center; gap: 12px; } h2 > .day-load { margin-left: 0; }
 .day-calendars { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .heartbeat-item .day-move { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 14px; }
 .day-move span:first-child { color: var(--muted); text-decoration: line-through; }
@@ -1254,3 +1255,5 @@ main:has(.hh), main:has(.mh) { max-width: 1240px; }
 @media (max-width: 560px) { .hb-item { grid-template-columns: minmax(0, 1fr) auto; padding: 15px; } .hb-item > .hb-sign { display: none; } .hb-connect { grid-template-columns: auto 1fr; } .hb-connect .btn { grid-column: 1 / -1; justify-content: center; } .mh.hb { padding-bottom: 128px; } }
 @media (prefers-reduced-motion: reduce) { .hb-line .over { animation: none; stroke-dasharray: none; } }
 .asks { display: grid; grid-template-columns: auto 1fr; gap: 16px; margin: 4px 0 22px; padding: 18px 20px; border-radius: 18px; background: linear-gradient(120deg, #14261d, #2c5743); color: #f2f8f0; } .asks > .icon { width: 26px; height: 26px; color: #d4eb8c; } .asks strong { font-size: 15px; } .asks p { margin: 4px 0 0; font-size: 13.5px; line-height: 1.6; color: #d2e2d6; } .asks b { color: #fff; font-weight: 650; }
+/* The dark panels' shadows fall behind what is under them, not over it. */
+.hh ~ *, .mh ~ * { position: relative; z-index: 1; }

@@ -26,7 +26,7 @@ import { AudioRecorder, setUpAudio } from './audio.js'
 import { virtualMediaScript } from './avatar/virtual-camera.js'
 import { join, isInCall, turnedAway, meetingOver, peopleCount, showsVideo, platformOf, configureMedia, ensureCamera, ensureMic, audioReport, WATCH_CONNECTIONS } from './join/index.js'
 import { readRoom, SpeakerTracker, pageClues } from './participants.js'
-import { uploadSegment, reportStopped, reportFailed, fetchSpeech, postUtterance, fetchNotes, postChatMessages, postScreen, fetchRecap, reportThread, reportPosted, fetchOutbox, ackOutbox, reportTold } from './upload.js'
+import { uploadSegment, reportStopped, reportFailed, fetchSpeech, postUtterance, fetchNotes, postChatMessages, postScreen, fetchRecap, reportThread, reportPosted, fetchOutbox, ackOutbox, reportTold, reportAsked } from './upload.js'
 import { postToChat, ChatReader, toldToLeave } from './chat.js'
 import { ScreenWatcher } from './screen.js'
 import { LiveListener } from './live.js'
@@ -348,13 +348,16 @@ async function main() {
   const nameRe = new RegExp(`\\b(${escaped}|notetaker)\\b`, 'i')
   const askedForRecap = t => nameRe.test(t) && /\b(recap|summar(y|ise|ize)|notes so far|catch (me|us) up|wrap(-| )?up)\b/i.test(t)
   chatReader = new ChatReader(page, platformOf(MEETING_URL), messages => {
-    if (messages.some(m => toldToLeave(m.text, BOT_NAME))) {
+    const now = messages.filter(m => !m.old)
+    const go = () => shutdown('told to leave, in the chat', { notes: true, asked: true })
+    if (now.some(m => toldToLeave(m.text, BOT_NAME))) {
       // The server first: told no at the start, it keeps nothing.
-      return reportTold(meeting).catch(e => console.error('[chat] could not report being told to leave:', e.message))
-        .then(() => shutdown('told to leave, in the chat', { notes: true, asked: true }))
+      return reportTold(meeting).catch(e => console.error('[chat] could not report being told to leave:', e.message)).then(go)
     }
-    if (messages.some(m => askedForRecap(m.text))) postRecap()
-    return postChatMessages({ ...meeting, messages }).catch(e => console.error('[chat] could not send messages:', e.message))
+    if (now.some(m => askedForRecap(m.text))) postRecap()
+    // The server reads them too, and knows more ways of being told to go.
+    return postChatMessages({ ...meeting, messages }).then(answer => { if (answer?.leave) go() })
+      .catch(e => console.error('[chat] could not send messages:', e.message))
   }, { botName: BOT_NAME })
   chatReader.start()
   // Work people asked for ("Buddy, draft the rollout plan") is done on the
@@ -378,12 +381,21 @@ async function main() {
     }
   })()
   // Asking everyone, in the chat: now, and each person who joins later.
-  const announce = async (text, what) => {
-    if (leaving) return
+  const announce = async (text, what, { keepTrying = 0 } = {}) => {
     chatReader.posted(text)
-    await postToChat(page, platformOf(MEETING_URL), text, what).catch(e => console.error('[chat] could not post the notice:', e.message))
+    for (const until = Date.now() + keepTrying; !leaving;) {
+      const ok = await postToChat(page, platformOf(MEETING_URL), text, what).catch(e => { console.error(`[chat] could not post ${what}:`, e.message); return false })
+      if (ok || Date.now() > until) return ok
+      // The meeting is often still drawing itself, its chat button last of all.
+      await new Promise(r => setTimeout(r, 6000))
+    }
+    return false
   }
-  announce(`Hi, I'm ${BOT_NAME}, an AI notetaker. Is everyone OK with me recording this meeting and taking notes? If not, say or type “${BOT_NAME}, please leave the meeting” and I'll go. Tell me in the first 5 minutes and I won't keep anything.`, 'the question about recording')
+  // Nobody can say no to a question they were not asked: it keeps trying, and
+  // says on the meeting's page if it could not.
+  const sayAsked = ok => reportAsked({ ...meeting, ok }).catch(e => console.error('[chat] could not report asking:', e.message))
+  const notYet = setTimeout(() => sayAsked(false), 45_000)
+  announce(`Hi, I'm ${BOT_NAME}, an AI notetaker. Is everyone OK with me recording this meeting and taking notes? If not, say or type “${BOT_NAME}, please leave the meeting” and I'll go. Tell me in the first 5 minutes and I won't keep anything.`, 'the question about recording', { keepTrying: 10 * 60_000 }).then(ok => { clearTimeout(notYet); if (!leaving) return sayAsked(ok) })
   const welcomed = new Set((await readRoom(page, { botName: BOT_NAME }).catch(() => [])).map(p => p.name))
   const arriving = new Map()   // name -> times seen, before welcoming
   let welcomedAt = 0

@@ -46,25 +46,34 @@ async function first(page, selectors, timeout) {
   return null
 }
 
+// One thing at a time: two at once both find the chat closed, and the second
+// click closes what the first one opened.
+let line = Promise.resolve()
+const inTurn = work => { const next = line.then(work); line = next.catch(() => {}); return next }
+
 /** Open the meeting's chat if it is closed; the box to type in, or null. */
-export async function openChat(page, platform) {
+export const openChat = (page, platform) => inTurn(() => open(page, platform))
+
+async function open(page, platform) {
   const steps = STEPS[platform]
   if (!steps) return null
   let box = await first(page, steps.box, 500)
   if (box) return box
   // Closed: open it. Clicking an open one would close it again.
-  const open = await first(page, steps.open, 3000)
-  if (!open) { console.log('[chat] could not find the chat button'); return null }
-  await open.click().catch(() => {})
+  const button = await first(page, steps.open, 3000)
+  if (!button) { console.log('[chat] could not find the chat button'); return null }
+  await button.click({ timeout: 5000 }).catch(() => {})
   box = await first(page, steps.box, 8000)
   if (!box) console.log('[chat] the chat opened, but there was nowhere to type')
   return box
 }
 
 /** Post text in the meeting's chat. True if it went. */
-export async function postToChat(page, platform, text, what = 'the notes') {
+export const postToChat = (page, platform, text, what = 'the notes') => inTurn(() => post(page, platform, text, what))
+
+async function post(page, platform, text, what) {
   if (!text) return false
-  const box = await openChat(page, platform)
+  const box = await open(page, platform)
   if (!box) return false
   await box.click()
   // Line by line, with Shift+Enter between, so the message keeps its shape
@@ -112,10 +121,15 @@ export function extractMessages() {
 /**
  * Reads the meeting's chat every few seconds and hands on what is new. The
  * chat is opened once, after the bot is let in, and left open.
+ *
+ * A meeting that repeats keeps its chat, so some of what is there to begin
+ * with may be from last week: those are marked `old`, to go in the notes but
+ * not to be acted on.
  */
 export class ChatReader {
-  constructor(page, platform, onMessages, { botName = '' } = {}) {
-    Object.assign(this, { page, platform, onMessages, botName })
+  constructor(page, platform, onMessages, { botName = '', since = Date.now(), every = 3000 } = {}) {
+    Object.assign(this, { page, platform, onMessages, botName, since, every })
+    this.looked = false
     this.seen = new Set()
     this.own = []             // what the bot itself posted, never read back as the meeting's
     this.timer = null
@@ -125,12 +139,12 @@ export class ChatReader {
 
   start() {
     const tick = () => this.read().catch(e => console.error('[chat] could not read the chat:', e.message))
-      .finally(() => { if (this.timer !== null) this.timer = setTimeout(tick, 8000) })
+      .finally(() => { if (this.timer !== null) this.timer = setTimeout(tick, this.every) })
     this.timer = setTimeout(tick, 2000)
   }
 
   async read() {
-    if (!this.opened && Date.now() - this.triedAt > 60_000) {
+    if (!this.opened && Date.now() - this.triedAt > 10_000) {
       this.triedAt = Date.now()
       this.opened = Boolean(await openChat(this.page, this.platform))
       if (this.opened) console.log('[chat] reading the meeting chat')
@@ -143,16 +157,21 @@ export class ChatReader {
     }
     if (!found) return
     const fresh = []
-    for (const m of found) {
+    const mine = m => (this.botName && m.from === this.botName) || this.own.some(t => m.text.startsWith(t.slice(0, 60)))
+    // The first look: new is what came after the bot said its piece, or is timed since it arrived.
+    const firstLook = !this.looked, spoke = found.findIndex(mine)
+    this.looked = true
+    const isOld = (m, i) => { const at = Date.parse(m.time || ''); return Number.isFinite(at) ? at < this.since - 60_000 : firstLook && !(spoke >= 0 && i > spoke) }
+    for (const [i, m] of found.entries()) {
       const key = `${m.from}|${m.time}|${m.text}`
       if (this.seen.has(key)) continue
       this.seen.add(key)
       // The bot's own post of the notes is not part of the meeting's chat, and
       // neither are the client's own notices.
       if (/^Meeting notes from /.test(m.text)) continue
-      if ((this.botName && m.from === this.botName) || this.own.some(t => m.text.startsWith(t.slice(0, 60)))) continue
+      if (mine(m)) continue
       if (!m.from && /\b(was invited to the meeting|recording has (started|stopped)|transcription has (started|stopped)|joined the meeting|left the meeting|meeting (started|ended)|has been added|was added|changed the meeting|is presenting)\b/i.test(m.text)) continue
-      fresh.push(m)
+      fresh.push(isOld(m, i) ? { ...m, old: true } : m)
     }
     if (fresh.length) {
       console.log(`[chat] ${fresh.length} new message${fresh.length === 1 ? '' : 's'} in the meeting chat`)
