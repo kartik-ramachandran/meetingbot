@@ -89,6 +89,8 @@ let companion = null
 
 // Phosphor icons for the tray's menu (MIT): 16 px, and @2x beside each.
 const menuIcon = name => nativeImage.createFromPath(path.join(here, 'assets', 'menu', `${name}.png`))
+// By the clock: its own drawing, fitted to 16 px so it stays sharp.
+const trayIcon = () => nativeImage.createFromPath(path.join(here, 'assets', 'tray.png'))
 const icon = () => nativeImage.createFromPath(path.join(here, 'assets', 'icon.png'))
 
 /** Ticks and dots in the tray's menu as Phosphor icons rather than Windows' own marks. */
@@ -242,7 +244,7 @@ Details are in ${path.join(data, 'buddy.log')}.\n\nIf another copy is running, q
     app.exit(1)
     return
   }
-  tray = new Tray(icon())
+  tray = new Tray(trayIcon())
   tray.on('click', showWindow)
   // A Windows notification. From the tray icon, so it works without being installed.
   let clicked = null
