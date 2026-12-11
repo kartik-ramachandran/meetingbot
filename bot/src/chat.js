@@ -26,6 +26,8 @@ const STEPS = {
 export function toldToLeave(text, botName) {
   const name = botName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   if (!new RegExp(`\\b(${name}|notetaker)\\b`, 'i').test(text) || /\b(don['’]?t|do not|not|never)\b/i.test(text)) return false
+  // A notetaker, this one or somebody else's, saying what to say: "If not, say “Buddy, please leave the meeting”".
+  if (new RegExp(`\\b(say|saying|type)\\b[^.?!]{0,12}\\b(${name}|notetaker)\\b`, 'i').test(text)) return false
   return /\b(leave|exit)( (the|this|our) (meeting|call)\b|( now| please)*[.!\s]*$)|\bstop recording\b/i.test(text)
 }
 

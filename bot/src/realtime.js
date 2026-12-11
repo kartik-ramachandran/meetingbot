@@ -42,6 +42,8 @@ export class RealtimeLink {
   /** Let in: play what is waiting (the hello) at once, and start listening. */
   release() {
     this.held = false
+    // It asks whether everyone is happy to be recorded: that is heard out.
+    this.askingUntil = Date.now() + 11_000
     this.flush()
   }
 
@@ -76,7 +78,7 @@ export class RealtimeLink {
         const msg = JSON.parse(ev.data)
         if (msg.type === 'leave') { this.onLeave?.(); return }
         if (msg.type === 'post' && msg.text) { this.onPost?.(msg.text); return }
-        if (msg.type === 'interrupt' && !this.held) {
+        if (msg.type === 'interrupt' && !this.held && Date.now() > this.askingUntil) {
           // Someone started talking: drop what is queued and stop at once.
           this.pending = []
           this.hush().catch(() => {})

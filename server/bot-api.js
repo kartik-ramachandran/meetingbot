@@ -12,6 +12,7 @@
 //   GET  /api/meetings/bot/:id/notes      wait for them, as text for the meeting chat
 //   GET  /api/meetings/bot/:id/outbox     wait for something to post in the meeting chat (work it was asked to do)
 //   POST /api/meetings/bot/:id/outbox     { id, ok }: whether it posted it
+//   POST /api/meetings/bot/:id/told       someone in the meeting told it to leave
 //   POST /api/meetings/bot/:id/stop       the bot left
 //   POST /api/meetings/bot/:id/fail       the bot could not do its job
 //
@@ -22,7 +23,7 @@ import { mkdir, writeFile, appendFile } from 'node:fs/promises'
 import path from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import * as store from './store.js'
-import { queueTranscription, finish, waitForSpeech, queueUtterance, readSummary, screenSeen, writeRecap } from './pipeline.js'
+import { queueTranscription, transcribed, finish, waitForSpeech, queueUtterance, listenForNo, readSummary, screenSeen, writeRecap } from './pipeline.js'
 import { postNotesLater } from './post-notes.js'
 import * as settings from './settings.js'
 import { describeScreen } from './vision.js'
@@ -31,6 +32,7 @@ import { tasksFromChat, waitForOutbox, ackOutbox, putBack } from './tasks.js'
 import { readBody, send } from './respond.js'
 import { normaliseSpeechContext, participantNames } from './speakers.js'
 import { HOSTED } from './config.js'
+import { toldToGo, keepNothing, farewell } from './consent.js'
 
 // Meetings started from the web app each get their own token, issued at launch
 // and checked against that meeting alone. This shared value is only for a bot
@@ -81,7 +83,7 @@ function authorised(req, rec) {
   return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-const ROUTE = /^\/api\/meetings\/bot\/([^/]+)\/(chunk|stop|fail|speech|utterance|wrapup|notes|chat|screen|recap|thread|posted|outbox)(?:\?.*)?$/
+const ROUTE = /^\/api\/meetings\/bot\/([^/]+)\/(chunk|stop|fail|speech|utterance|wrapup|notes|chat|screen|recap|thread|posted|outbox|told)(?:\?.*)?$/
 
 /** Handle the request if it is the bot's; false if it is not. */
 export async function handleBotRequest(req, res) {
@@ -123,7 +125,19 @@ async function handleBot(req, res, meetingId, action) {
       const audio = await readBody(req, 5 * 1024 * 1024)
       send(res, 202, { ok: true })
       if (rec?.talk && audio.length > 44) queueUtterance(meetingId, audio)
+      // Notes only: just in case it is being told to leave.
+      else if (rec && audio.length > 44) listenForNo(meetingId, audio)
       return
+    }
+
+    // POST …/told — someone wrote "Buddy, please leave" in the chat. The bot is
+    // on its way out; this settles whether anything is kept (consent.js).
+    if (action === 'told') return send(res, 200, await toldToGo(meetingId, { quiet: true }))
+
+    // Told no: nothing more is taken in, whatever is still on its way.
+    if (rec?.declined && ['chunk', 'chat', 'screen'].includes(action)) {
+      await readBody(req)
+      return send(res, 200, { ok: true, keep: false })
     }
 
     if (action === 'chunk') {
@@ -188,6 +202,14 @@ async function handleBot(req, res, meetingId, action) {
 
       if (rec && !store.ACTIVE.has(rec.status)) return
       const endedAt = new Date().toISOString()
+
+      if (rec?.declined) {
+        await store.update(meetingId, { status: 'cancelled', endedAt, segments: 0, screens: 0 })
+        await transcribed(meetingId)
+        await keepNothing(meetingId)
+        console.log(`[leave] ${meetingId} — nothing kept`)
+        return
+      }
 
       if (rec && rec.segments === 0) {
         // Left before it was let in: nothing to transcribe or summarise.
@@ -288,14 +310,14 @@ async function handleBot(req, res, meetingId, action) {
       let ok = false
       try { ok = JSON.parse((await readBody(req, 4096)).toString('utf8')).ok === true } catch { /* ignore */ }
       await store.update(meetingId, { notesPosted: ok })
-      if (!ok) postNotesLater(meetingId).catch(e => console.error(`[chat]  ${meetingId} — could not post the notes afterwards: ${e.message}`))
+      if (!ok && !rec?.declined) postNotesLater(meetingId).catch(e => console.error(`[chat]  ${meetingId} — could not post the notes afterwards: ${e.message}`))
       return send(res, 200, { ok: true })
     }
 
     // POST …/wrapup — the bot is about to leave and will post the notes in the
     // meeting's chat on its way out: write them now rather than after it goes.
     if (action === 'wrapup') {
-      if (rec && ['starting', 'joining', 'recording'].includes(rec.status) && rec.segments > 0) {
+      if (rec && !rec.declined && ['starting', 'joining', 'recording'].includes(rec.status) && rec.segments > 0) {
         await store.update(meetingId, { status: 'summarising', endedAt: new Date().toISOString() })
         finish(meetingId).catch(e => console.error(`[sum]   ${meetingId} failed: ${e.message}`))
         console.log(`[stop]  ${meetingId} — wrapping up; notes for the meeting chat`)
@@ -305,6 +327,8 @@ async function handleBot(req, res, meetingId, action) {
 
     // GET …/notes — the notes, once written (waits up to 25 s; 204 if not yet).
     if (action === 'notes') {
+      // Told no: what it posts as it goes is a goodbye.
+      if (rec?.declined) return send(res, 200, { post: true, text: farewell })
       const until = Date.now() + 25000
       let now = await store.get(meetingId)
       while (now?.status === 'summarising' && Date.now() < until && !res.destroyed) {

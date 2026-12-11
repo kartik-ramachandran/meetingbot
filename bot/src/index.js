@@ -26,7 +26,7 @@ import { AudioRecorder, setUpAudio } from './audio.js'
 import { virtualMediaScript } from './avatar/virtual-camera.js'
 import { join, isInCall, turnedAway, meetingOver, peopleCount, showsVideo, platformOf, configureMedia, ensureCamera, ensureMic, audioReport, WATCH_CONNECTIONS } from './join/index.js'
 import { readRoom, SpeakerTracker, pageClues } from './participants.js'
-import { uploadSegment, reportStopped, reportFailed, fetchSpeech, postUtterance, fetchNotes, postChatMessages, postScreen, fetchRecap, reportThread, reportPosted, fetchOutbox, ackOutbox } from './upload.js'
+import { uploadSegment, reportStopped, reportFailed, fetchSpeech, postUtterance, fetchNotes, postChatMessages, postScreen, fetchRecap, reportThread, reportPosted, fetchOutbox, ackOutbox, reportTold } from './upload.js'
 import { postToChat, ChatReader, toldToLeave } from './chat.js'
 import { ScreenWatcher } from './screen.js'
 import { LiveListener } from './live.js'
@@ -55,9 +55,6 @@ const {
   BOT_AUDIO = process.platform === 'win32' ? 'page' : 'pulse',
   // Answer out loud when spoken to by name. The server decides what to say.
   BOT_TALK = 'false',
-  // Say in the meeting's chat that it is being recorded, and again to each
-  // person who joins later.
-  BOT_ANNOUNCE = 'true',
   // 'realtime': stream to the server's realtime voice model. Otherwise each
   // sentence is sent to be transcribed and answered.
   BOT_TALK_MODE = '',
@@ -351,7 +348,11 @@ async function main() {
   const nameRe = new RegExp(`\\b(${escaped}|notetaker)\\b`, 'i')
   const askedForRecap = t => nameRe.test(t) && /\b(recap|summar(y|ise|ize)|notes so far|catch (me|us) up|wrap(-| )?up)\b/i.test(t)
   chatReader = new ChatReader(page, platformOf(MEETING_URL), messages => {
-    if (messages.some(m => toldToLeave(m.text, BOT_NAME))) { shutdown('told to leave, in the chat', { notes: true, asked: true }); return }
+    if (messages.some(m => toldToLeave(m.text, BOT_NAME))) {
+      // The server first: told no at the start, it keeps nothing.
+      return reportTold(meeting).catch(e => console.error('[chat] could not report being told to leave:', e.message))
+        .then(() => shutdown('told to leave, in the chat', { notes: true, asked: true }))
+    }
     if (messages.some(m => askedForRecap(m.text))) postRecap()
     return postChatMessages({ ...meeting, messages }).catch(e => console.error('[chat] could not send messages:', e.message))
   }, { botName: BOT_NAME })
@@ -376,13 +377,13 @@ async function main() {
       }
     }
   })()
-  // Recording notice in the chat: now, and for each person who joins later.
+  // Asking everyone, in the chat: now, and each person who joins later.
   const announce = async (text, what) => {
-    if (BOT_ANNOUNCE === 'false' || leaving) return
+    if (leaving) return
     chatReader.posted(text)
     await postToChat(page, platformOf(MEETING_URL), text, what).catch(e => console.error('[chat] could not post the notice:', e.message))
   }
-  announce(`This meeting is being recorded and transcribed by ${BOT_NAME}, an AI notetaker, so notes can be shared afterwards. If you'd rather not be recorded, please tell the organiser.`, 'the recording notice')
+  announce(`Hi, I'm ${BOT_NAME}, an AI notetaker. Is everyone OK with me recording this meeting and taking notes? If not, say or type “${BOT_NAME}, please leave the meeting” and I'll go. Tell me in the first 5 minutes and I won't keep anything.`, 'the question about recording')
   const welcomed = new Set((await readRoom(page, { botName: BOT_NAME }).catch(() => [])).map(p => p.name))
   const arriving = new Map()   // name -> times seen, before welcoming
   let welcomedAt = 0
@@ -394,7 +395,7 @@ async function main() {
     if (!ready.length || Date.now() - welcomedAt < 60_000) return
     welcomedAt = Date.now()
     ready.forEach(name => { welcomed.add(name); arriving.delete(name) })
-    await announce(`Welcome, ${ready.join(', ')}: this meeting is being recorded and transcribed by ${BOT_NAME}.`, 'a welcome')
+    await announce(`Welcome, ${ready.join(', ')}. ${BOT_NAME} is recording this meeting to take notes. If you'd rather it didn't, say or type “${BOT_NAME}, please leave the meeting”.`, 'a welcome')
   }
   screens = new ScreenWatcher(page, shot =>
     postScreen({ ...meeting, ...shot }).catch(e => { console.error('[screen] could not send:', e.message); return {} }))
@@ -408,8 +409,15 @@ async function main() {
       value => window.__botListening?.(value), activity,
     ))).catch(() => {})
   }
-  if (avatar && (!talk || BOT_TALK_MODE === 'realtime')) {
-    listener = new LiveListener(monitor, () => {}, onActivity)
+  // Notes only, it answers nobody; but for the first while it listens out for
+  // being told to leave, which the recording would not show it for half a minute.
+  const askedAt = Date.now()
+  const listenForNo = wav => {
+    if (talk || leaving || Date.now() - askedAt > 10 * 60_000) return
+    postUtterance({ apiBase: API_BASE, meetingId: MEETING_ID, token: BOT_TOKEN, wav }).catch(e => console.error('[live] could not send:', e.message))
+  }
+  if (!talk || (avatar && BOT_TALK_MODE === 'realtime')) {
+    listener = new LiveListener(monitor, listenForNo, onActivity)
     listener.start()
   }
 

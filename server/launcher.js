@@ -21,7 +21,6 @@ import * as files from './files.js'
 import * as queue from './queue.js'
 import * as local from './launcher-process.js'
 import { useRealtime } from './realtime.js'
-import * as settings from './settings.js'
 import { LAUNCHER } from './config.js'
 
 export const MODE = LAUNCHER
@@ -109,8 +108,6 @@ export function botEnv(rec, apiBase) {
     // bot sends each sentence to be transcribed and answered.
     if (useRealtime()) env.BOT_TALK_MODE = 'realtime'
   }
-  // Posting the recording notice in the meeting's chat (Settings).
-  if (settings.get().announce === false) env.BOT_ANNOUNCE = 'false'
   for (const key of ['MAX_MINUTES', 'ADMIT_TIMEOUT_S', 'SEGMENT_SECONDS']) {
     if (process.env[`BOT_${key}`]) env[key] = process.env[`BOT_${key}`]
   }

@@ -21,6 +21,7 @@ import { HOSTED } from './config.js'
 import { participantNames, attributeTranscript, nameTheOnlyPerson, transcriptLine } from './speakers.js'
 import { startTasks } from './tasks.js'
 import { EventEmitter } from 'node:events'
+import { askedToGo, toldToGo, keepNothing, question } from './consent.js'
 
 // What a newly read screen showed, for the live conversation: the voice model
 // cannot see, so it is told (see realtime.js) and can answer about it.
@@ -71,6 +72,9 @@ export function queueTranscription(meetingId, file, segment, speechContext = nul
       const result = await transcribeSegment(file, { names, detailed: true })
       const text = result?.text
       if (!text) return
+      // Told no while this was being worked out: it is not written down.
+      if (store.cached(meetingId)?.declined) return
+      if (await noticeNo(meetingId, text) === 'declined') return
       const turns = nameTheOnlyPerson(attributeTranscript(result, speechContext, segment), people, [botNameOf(meetingId), 'Buddy', 'Notetaker'])
       await appendFile(path.join(store.meetingDir(meetingId), 'transcript-turns.jsonl'), turns.map(t => JSON.stringify(t)).join('\n') + '\n')
       await appendFile(path.join(store.meetingDir(meetingId), 'transcript.txt'), turns.map(transcriptLine).join('\n') + '\n')
@@ -83,6 +87,36 @@ export function queueTranscription(meetingId, file, segment, speechContext = nul
   })
   chains.set(meetingId, next)
   return next
+}
+
+/** When everything heard so far has been transcribed. */
+export const transcribed = meetingId => chains.get(meetingId) || Promise.resolve()
+
+const lastWords = new Map()      // meetingId -> the end of the last thing heard
+/** Was that someone telling Buddy to leave? It can start in one piece of the recording and end in the next. */
+async function noticeNo(meetingId, text) {
+  const before = lastWords.get(meetingId) || ''
+  lastWords.set(meetingId, text.slice(-60))
+  if (!askedToGo(`${before} ${text}`, botNameOf(meetingId))) return null
+  lastWords.delete(meetingId)
+  return (await toldToGo(meetingId)).declined ? 'declined' : 'leaving'
+}
+
+/** Notes-only meetings: something just said, in case it was "Buddy, please leave the meeting". */
+export function listenForNo(meetingId, audio) {
+  const heardAt = Date.now()
+  queueUtteranceWork(meetingId, async () => {
+    // Said a while ago by now? The recording's own transcript will have it.
+    if (Date.now() - heardAt > 20_000) return
+    const dir = path.join(store.meetingDir(meetingId), 'live')
+    await mkdir(dir, { recursive: true })
+    const file = path.join(dir, `${heardAt}.wav`)
+    await writeFile(file, audio)
+    try {
+      const text = await transcribeSegment(file, { names: [botNameOf(meetingId), 'Buddy'] })
+      if (text && askedToGo(text, botNameOf(meetingId))) await toldToGo(meetingId)
+    } finally { await rm(file, { force: true }) }
+  })
 }
 
 /**
@@ -167,7 +201,7 @@ export function waitForSpeech(meetingId, ms) {
  */
 export async function prepareGreeting(meetingId) {
   if (!talks(meetingId)) return
-  const text = 'Hi'
+  const text = question(botNameOf(meetingId))
   try {
     const { provider, voice, audio } = await synthesize(text)
     queueSpeech(meetingId, { audio, text, keep: true })
@@ -212,6 +246,8 @@ async function handleUtterance(meetingId, audio, heardAt) {
   const sttMs = Date.now() - heardAt
   if (!text) { console.log(`[live]  ${meetingId} heard nothing it could transcribe (${path.basename(file)})`); return }
   console.log(`[live]  ${meetingId} heard "${text.slice(0, 120)}" (${sttMs}ms)`)
+
+  if (askedToGo(text, botName)) { await toldToGo(meetingId); return }
 
   const recent = recentSpeech.get(meetingId) || []
   recent.push({ at: heardAt, text })
@@ -530,6 +566,11 @@ async function writeNotes(meetingId) {
 export async function botGone(id, detail = '') {
   const now = await store.get(id)
   if (!now) return
+  if (now.declined) {
+    // Again, now that nothing is being written any more.
+    if (store.ACTIVE.has(now.status)) await store.update(id, { status: 'cancelled', endedAt: new Date().toISOString(), segments: 0, screens: 0 })
+    return keepNothing(id)
+  }
   if (now.status === 'summarising') return finish(id)
   if (!['starting', 'joining', 'recording'].includes(now.status)) return
   if (now.segments > 0) {

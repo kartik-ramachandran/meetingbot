@@ -27,6 +27,7 @@ import * as settings from './settings.js'
 import { LIVE_WORK_HERE } from './config.js'
 import { synthesize, voiceFor, voiceProviders } from './tts.js'
 import { Mouth } from './say-aloud.js'
+import { question, toldToGo } from './consent.js'
 
 const env = process.env
 
@@ -71,6 +72,9 @@ When addressed:
 - To answer a question: answer from what has been said in the meeting. If you do not know, say so briefly. Never invent facts, names or dates.
 - To a greeting: greet them back briefly.
 - To being told to go ("you can leave", "leave the meeting", "stop recording", "that's all, bye ${botName}"): call leave_meeting. You can leave by yourself; never say that you cannot. Only when they clearly mean you: not when people say goodbye to each other, and not "leave a note".
+- To anyone saying they would rather not be recorded, or not have you there: call leave_meeting.
+
+When you arrived you asked whether everyone was happy to be recorded, and told them to say "${botName}, please leave the meeting" if not. If they say they are happy, stay silent. Another notetaker may explain the same thing about itself: that is not said to you.
 
 Speak in one or two short sentences, warm and plain. No lists.${readOut ? ' What you write is read out loud exactly as it is: plain words only, no symbols, markdown or emoji.' : ''}`
 }
@@ -155,6 +159,20 @@ async function converse(meetingId, bot) {
   const tellSpeaker = name => name && toModel({ type: 'conversation.item.create', item: { type: 'message', role: 'system',
     content: [{ type: 'input_text', text: `Talking now: "${name}"` }] } })
 
+  /** Write down what it said. */
+  async function said(reply, voice) {
+    console.log(`[rt]    ${meetingId} said "${reply.slice(0, 100)}"`)
+    if (store.cached(meetingId)?.declined) return
+    const entry = {
+      at: new Date().toISOString(),
+      heard: stoppedAt ? '(spoken to the bot)' : '(joined the meeting)',
+      reply, voice,
+      ...(stoppedAt && firstAudio ? { timing: { firstVoiceMs: firstAudio - stoppedAt, provider: 'azure-realtime' } } : {}),
+    }
+    await appendFile(path.join(dir, 'conversation.jsonl'), JSON.stringify(entry) + '\n').catch(() => {})
+    if (stoppedAt) await appendFile(path.join(dir, 'transcript.txt'), `[${botName} replied: ${reply}]\n`).catch(() => {})
+  }
+
   // Told to go: once the goodbye has been heard, or in a few seconds regardless.
   let going = false, gone = false
   const goNow = () => {
@@ -198,9 +216,17 @@ async function converse(meetingId, bot) {
           // Say hello once, as soon as the conversation is live. That is while
           // the bot is still in the lobby: it holds the audio and plays it the
           // moment it is let in, so the hello is not late.
-          if (!greeted) {
+          // Not again if the line dropped and came back during the meeting.
+          if (!greeted && !store.cached(meetingId)?.recordingSince) {
             greeted = true
-            toModel({ type: 'response.create', response: { instructions: 'Say only the single word "Hi", warmly. Nothing else.' } })
+            const ask = question(botName)
+            if (mouth) {
+              // Word for word, so no need to have the model think of it.
+              toModel({ type: 'conversation.item.create', item: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: ask }] } })
+              mouth.hear(ask)
+              await mouth.end()
+              await said(ask, spoke)
+            } else toModel({ type: 'response.create', response: { instructions: `Say exactly this, warmly, and nothing else: "${ask}"`, tool_choice: 'none' } })
           }
           break
         case 'input_audio_buffer.speech_started':
@@ -243,17 +269,7 @@ async function converse(meetingId, bot) {
           // Said by now, or being said: the bot still has it to play.
           const ms = inWords ? await mouth.end() : 1500
           if (going) setTimeout(goNow, ms + 500)
-          if (!reply) break
-          const entry = {
-            at: new Date().toISOString(),
-            heard: stoppedAt ? '(spoken to the bot)' : '(joined the meeting)',
-            reply,
-            voice: inWords ? spoke : `realtime:${REALTIME_VOICE}`,
-            ...(stoppedAt && firstAudio ? { timing: { firstVoiceMs: firstAudio - stoppedAt, provider: 'azure-realtime' } } : {}),
-          }
-          await appendFile(path.join(dir, 'conversation.jsonl'), JSON.stringify(entry) + '\n').catch(() => {})
-          if (stoppedAt) await appendFile(path.join(dir, 'transcript.txt'), `[${botName} replied: ${reply}]\n`).catch(() => {})
-          console.log(`[rt]    ${meetingId} said "${reply.slice(0, 100)}"`)
+          if (reply) await said(reply, inWords ? spoke : `realtime:${REALTIME_VOICE}`)
           break
         }
         case 'response.function_call_arguments.done': {
@@ -294,6 +310,7 @@ async function converse(meetingId, bot) {
           if (e.name === 'leave_meeting' && !going) {
             going = true
             console.log(`[rt]    ${meetingId} was told to leave`)
+            await toldToGo(meetingId, { quiet: true }).catch(err => console.error(`[rt]    ${meetingId} ${err.message}`))
             toModel({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: e.call_id, output: JSON.stringify({ leaving: true }) } })
             toModel({ type: 'response.create', response: { instructions: 'Say a goodbye of two to four words, such as "Okay, bye!". Nothing else.', tool_choice: 'none' } })
             setTimeout(goNow, picked ? 8000 : 5000)

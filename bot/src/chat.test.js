@@ -11,3 +11,8 @@ test('only being told to go counts as being told to go', () => {
     assert.equal(toldToLeave(no, 'Buddy'), false, no)
   }
 })
+
+test('a notetaker saying how to make it leave is not someone telling it to', () => {
+  for (const no of ['Hi, I\'m Buddy, an AI notetaker. Is everyone OK with me recording this meeting and taking notes? If not, say or type “Buddy, please leave the meeting” and I\'ll go.', 'If you\'d rather it didn\'t, say “Buddy, please leave the meeting”.']) assert.equal(toldToLeave(no, 'Buddy'), false, no)
+  assert.equal(toldToLeave('Buddy, please leave the meeting', 'Buddy'), true)
+})

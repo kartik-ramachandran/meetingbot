@@ -31,7 +31,8 @@ const STATUS = {
   cancelled: { label: 'Cancelled', tone: '', step: -1, guide: 'You stopped Buddy before it recorded anything.' },
 }
 const NOT_LET_IN = { label: 'Not let in', tone: 'bad', step: -1, guide: '' }
-const statusOf = m => (m.status === 'failed' && m.notLetIn ? NOT_LET_IN : STATUS[m.status] || STATUS.failed)
+const DECLINED = { label: 'Asked to leave', tone: '', step: -1, guide: 'Someone in the meeting asked Buddy to leave, so it did. Nothing it heard was kept.' }
+const statusOf = m => (m.declined && m.status === 'cancelled' ? DECLINED : m.status === 'failed' && m.notLetIn ? NOT_LET_IN : STATUS[m.status] || STATUS.failed)
 const ACTIVE = new Set(['scheduled', 'starting', 'joining', 'recording', 'summarising'])
 const STEPS = ['Sent', 'Let in', 'Recording', 'Notes ready']
 
@@ -267,7 +268,7 @@ function beforeListening(call, back) {
     try { await window.desktopCompanion.calls.listen({ title, name: call?.name }) }
     catch (e) { toast(e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '')); start.disabled = !sure.checked }
   })
-  const say = 'Hi, I’d like Buddy to record this call and take notes for me. Is everyone OK with that?'
+  const say = 'Hi, I’d like Buddy to record this call and take notes for me. Is everyone OK with that? If not, just say “Buddy, please leave the meeting” and it will stop.'
   return h('section', { class: 'call asking', 'aria-label': 'Take notes from this computer' },
     h('span', { class: 'call-sign' }, icon('waveform')),
     h('div', { class: 'call-main' }, h('strong', {}, 'Take notes from this computer'),
@@ -834,7 +835,7 @@ function meetingHead(m) {
     if (confirm('Cancel Buddy for this meeting? It won’t join.')) { await post('stop', b); route() }
   }))
   // The server re-sends it: this page only has the link with its passcode masked.
-  if (!here && (m.status === 'failed' || m.status === 'cancelled')) actions.push(act('mh-main', 'retry', 'Try again', async b => {
+  if (!here && !m.declined && (m.status === 'failed' || m.status === 'cancelled')) actions.push(act('mh-main', 'retry', 'Try again', async b => {
     const rec = await post('retry', b)
     if (rec) location.hash = `#/meetings/${rec.id}`
   }))
@@ -1607,16 +1608,12 @@ function costCard(s, token, errorBox) {
 function afterMeetingCard(s, token, errorBox) {
   const post = h('input', { type: 'checkbox', role: 'switch', checked: s.postNotes })
   post.addEventListener('change', () => saveSetting({ postNotes: post.checked }, token, errorBox))
-  const notice = h('input', { type: 'checkbox', role: 'switch', checked: s.announce })
-  notice.addEventListener('change', () => saveSetting({ announce: notice.checked }, token, errorBox))
   const screens = h('input', { type: 'checkbox', role: 'switch', checked: s.readScreens })
   screens.addEventListener('change', () => saveSetting({ readScreens: screens.checked }, token, errorBox))
   return h('section', { class: 'card' },
     h('h2', {}, icon('notes'), 'During and after the meeting'),
-    h('label', { class: 'check' }, notice,
-      h('span', {}, h('strong', {}, 'Tell people in the chat that it’s recording'),
-        info('When Buddy is let in, it posts in the meeting’s chat that the meeting is being recorded and transcribed, and that anyone who would rather not be should tell the organiser. When someone joins later, it welcomes them by name with the same notice. It waits until a new person has been there a few seconds, and posts at most one welcome a minute.', 'the recording notice'),
-        h('div', { class: 'hint' }, 'Everyone, including people who join late, is told the meeting is being recorded.'))),
+    h('div', { class: 'asks' }, icon('people'), h('div', {}, h('strong', {}, 'It always asks first'),
+      h('p', {}, 'When Buddy is let in it asks whether everyone is happy to be recorded, out loud and in the chat. Anyone can say or type ', h('b', {}, '“Buddy, please leave the meeting”'), ' and it goes. If that’s in the first 5 minutes, nothing is kept.'))),
     h('label', { class: 'check' }, screens,
       h('span', {}, h('strong', {}, 'Read what’s shared on screen'),
         info('When someone shares their screen, Buddy takes a picture each time it changes (at most every 10 seconds) and your notes model reads it: slide titles, key text and figures. The notes get a “What was shown” section, the meeting page a Screen tab, and when it talks back it can answer questions about what is on screen. Each picture costs about a cent or less to read. Pictures are kept with the meeting on this computer. A picture of someone’s camera is recognised, thrown away unread, and that camera is not looked at again.', 'reading shared screens'),
@@ -2451,7 +2448,7 @@ async function renderHelp(token) {
         h('span', {}, 'Open the meeting from ', h('strong', {}, 'Meetings'), ' to follow along: the transcript fills in as people talk, about half a minute behind.'),
         h('span', {}, 'Press ', h('strong', {}, 'Stop'), ' to make it leave. It also leaves by itself when the meeting ends.'),
         h('span', {}, 'A minute or so after it leaves, the ', h('strong', {}, 'Notes'), ' tab has a summary, decisions and action items. Copy or download them from there.'),
-        h('span', {}, 'When it’s let in, it posts in the meeting’s chat that the meeting is being recorded, and welcomes anyone who joins later with the same notice.'),
+        h('span', {}, h('strong', {}, 'It asks first. '), 'When it’s let in, Buddy asks whether everyone is happy to be recorded: out loud if it’s talking in that meeting, and in the chat either way. Anyone can say or type ', h('strong', {}, '“Buddy, please leave the meeting”'), ' at any time and it goes. In the first 5 minutes that means nothing is kept; after that, the notes up to then are.'),
         h('span', {}, 'It also posts the notes in the ', h('strong', {}, 'meeting’s chat'), ' as it leaves (when everyone else has gone, or you press Stop), so everyone gets them. If the organiser ends the meeting for everyone, it is removed at once; with Microsoft sign-in set up, Buddy then posts them afterwards as you. Say or write “Buddy, recap” at any point to get the notes so far in the chat, before anyone ends the meeting.'),
         h('span', {}, 'What people write in the meeting’s chat is read as the meeting goes and included in the notes; it’s on the ', h('strong', {}, 'Chat'), ' tab.'),
         h('span', {}, 'What’s shared on screen (slides, documents) is read each time it changes and included in the notes, under “What was shown”; the pictures are on the ', h('strong', {}, 'Screen'), ' tab. When it talks back, you can ask it about what’s on screen. Turn this off in Settings.'),

@@ -37,6 +37,7 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import * as store from './store.js'
 import * as files from './files.js'
+import { leaving as toldToLeave } from './consent.js'
 import * as queue from './queue.js'
 import * as settings from './settings.js'
 import { handleBotRequest } from './bot-api.js'
@@ -144,6 +145,8 @@ bot.on('error', e => console.error(`[runner] could not start the bot: ${e.messag
 // Asked to stop (the platform stopping this job, or a deploy): the bot leaves
 // cleanly, reports its stop, and the notes get written.
 let leaving = false
+// Someone in the meeting said "Buddy, please leave": asked for as Stop is, below.
+toldToLeave.on('go', id => { store.update(id, { stopRequested: true }).catch(e => console.error(`[leave] ${id}: ${e.message}`)) })
 const leave = why => {
   if (leaving || botExit !== null) return
   leaving = true

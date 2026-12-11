@@ -142,6 +142,11 @@ export async function ackOutbox({ apiBase, meetingId, token, id, ok }) {
     JSON.stringify({ id, ok }), { 'Content-Type': 'application/json' })
 }
 
+/** Someone in the meeting told the bot to leave: the server decides whether anything is kept. */
+export async function reportTold({ apiBase, meetingId, token }) {
+  await post(`${apiBase}/api/meetings/bot/${meetingId}/told`, token, undefined)
+}
+
 /** The meeting chat's id, so the notes can still be posted if the bot is removed. */
 export async function reportThread({ apiBase, meetingId, token, threadId }) {
   await post(`${apiBase}/api/meetings/bot/${meetingId}/thread`, token,

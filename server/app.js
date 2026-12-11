@@ -48,6 +48,7 @@ import * as pa from './pa.js'
 import * as inbox from './inbox.js'
 import { importChat, readImportedChat, removeChat } from './teamschat.js'
 import { LIVE_WORK_HERE, BLOB, HOSTED, LAUNCHER } from './config.js'
+import { leaving } from './consent.js'
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 
@@ -384,6 +385,16 @@ async function gistOf(rec) {
   return gists.get(rec.id)
 }
 
+// Someone in the meeting told Buddy to leave (consent.js): the same as pressing Stop.
+leaving.on('go', async id => {
+  try {
+    await store.update(id, { stopRequested: true })
+    const rec = await store.get(id)
+    if (rec.platform === 'here') process.emit('notetaker:here-stop', id)
+    else await launcher.stop(rec)
+  } catch (e) { console.error(`[leave] ${id} — could not make it leave: ${e.message}`) }
+})
+
 async function stopMeeting(res, rec) {
   // A meeting still waiting for its time is simply called off.
   // A meeting still waiting for its time, or (hosted) for a runner to pick it
@@ -414,6 +425,7 @@ async function stopMeeting(res, rec) {
  */
 async function retryMeeting(res, rec, port, user) {
   if (rec.platform === 'here') throw fail(409, 'That was a call on this computer. Start again from the call.')
+  if (rec.declined) throw fail(409, 'Someone there asked Buddy to leave. Check with them, then send it again from Meetings.')
   await requireBots()
   const again = await store.create({
     url: rec.url, platform: rec.platform, botName: rec.botName, avatar: rec.avatar,
@@ -473,7 +485,6 @@ async function fullCatalog() {
     shareBots: s.shareBots !== false,
     postNotes: s.postNotes !== false,
     readScreens: s.readScreens !== false,
-    announce: s.announce !== false,
     cost: estimate({
       transcription: services.transcription.using,
       summary: services.summary.using,
@@ -495,7 +506,6 @@ async function saveSettings(req, res) {
   if ('shareBots' in body) changes.shareBots = body.shareBots === null ? null : Boolean(body.shareBots)
   if ('postNotes' in body) changes.postNotes = body.postNotes === null ? null : Boolean(body.postNotes)
   if ('readScreens' in body) changes.readScreens = body.readScreens === null ? null : Boolean(body.readScreens)
-  if ('announce' in body) changes.announce = body.announce === null ? null : Boolean(body.announce)
   if ('realtimeMemory' in body) {
     if (body.realtimeMemory !== null && !['all', '5m'].includes(body.realtimeMemory)) throw fail(400, 'Memory is “all” or “5m”.')
     changes.realtimeMemory = body.realtimeMemory

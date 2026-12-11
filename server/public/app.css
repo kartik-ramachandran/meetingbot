@@ -1253,3 +1253,4 @@ main:has(.hh), main:has(.mh) { max-width: 1240px; }
 @media (max-width: 900px) { .hb-right { justify-items: start; } .hb-stats { text-align: left; } }
 @media (max-width: 560px) { .hb-item { grid-template-columns: minmax(0, 1fr) auto; padding: 15px; } .hb-item > .hb-sign { display: none; } .hb-connect { grid-template-columns: auto 1fr; } .hb-connect .btn { grid-column: 1 / -1; justify-content: center; } .mh.hb { padding-bottom: 128px; } }
 @media (prefers-reduced-motion: reduce) { .hb-line .over { animation: none; stroke-dasharray: none; } }
+.asks { display: grid; grid-template-columns: auto 1fr; gap: 16px; margin: 4px 0 22px; padding: 18px 20px; border-radius: 18px; background: linear-gradient(120deg, #14261d, #2c5743); color: #f2f8f0; } .asks > .icon { width: 26px; height: 26px; color: #d4eb8c; } .asks strong { font-size: 15px; } .asks p { margin: 4px 0 0; font-size: 13.5px; line-height: 1.6; color: #d2e2d6; } .asks b { color: #fff; font-weight: 650; }
