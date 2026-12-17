@@ -26,7 +26,7 @@ import { AudioRecorder, setUpAudio } from './audio.js'
 import { virtualMediaScript } from './avatar/virtual-camera.js'
 import { join, isInCall, turnedAway, meetingOver, peopleCount, showsVideo, platformOf, configureMedia, ensureCamera, ensureMic, audioReport, WATCH_CONNECTIONS } from './join/index.js'
 import { readRoom, SpeakerTracker, pageClues } from './participants.js'
-import { uploadSegment, reportStopped, reportFailed, fetchSpeech, postUtterance, fetchNotes, postChatMessages, postScreen, fetchRecap, reportThread, reportPosted, fetchOutbox, ackOutbox, reportTold, reportAsked } from './upload.js'
+import { uploadSegment, reportStopped, reportFailed, fetchSpeech, postUtterance, fetchNotes, postChatMessages, postScreen, fetchRecap, reportThread, reportPosted, fetchOutbox, ackOutbox, reportTold, reportAsked, postHush } from './upload.js'
 import { postToChat, ChatReader, toldToLeave } from './chat.js'
 import { ScreenWatcher } from './screen.js'
 import { LiveListener } from './live.js'
@@ -436,11 +436,18 @@ async function main() {
     // Connected in the lobby (above); listening and talking from here.
   } else if (talk) {
   // Talking: listen live, and say whatever the server replies, as it arrives.
+    // Someone talking over it stops it mid-word, and drops the rest.
+    let speakingNow = false
     listener = new LiveListener(monitor, (wav, ms) => {
       console.log(`[live] heard ${(ms / 1000).toFixed(1)}s of speech`)
       postUtterance({ apiBase: API_BASE, meetingId: MEETING_ID, token: BOT_TOKEN, wav })
         .catch(e => console.error('[live] could not send:', e.message))
-    }, onActivity)
+    }, onActivity, () => {
+      if (!speakingNow) return
+      console.log('[say] talked over: stopping')
+      page.evaluate(() => window.__botHush()).catch(() => {})
+      postHush({ apiBase: API_BASE, meetingId: MEETING_ID, token: BOT_TOKEN }).catch(() => {})
+    })
     listener.start()
 
     ;(async () => {
@@ -450,8 +457,10 @@ async function main() {
           if (!wav || leaving) continue
           // Someone may have muted the bot; a reply nobody hears is no reply.
           await ensureMic(page, true)
-          const seconds = await page.evaluate(b64 => window.__botSay(b64), wav.toString('base64'))
-          console.log(`[say] spoke a ${seconds.toFixed(1)}s reply`)
+          speakingNow = true
+          let seconds = 0
+          try { seconds = await page.evaluate(b64 => window.__botSay(b64), wav.toString('base64')) } finally { speakingNow = false }
+          if (seconds) console.log(`[say] spoke ${seconds.toFixed(1)}s`)
         } catch (e) {
           if (leaving) break
           console.error('[say] could not speak:', e.message)

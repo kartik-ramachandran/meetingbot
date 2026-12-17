@@ -9,7 +9,7 @@
 # The browsers live in this image, so playwright-core in package.json must be
 # pinned to exactly this version. A caret range floats to a release whose
 # browser build is not here and the bot cannot launch at all.
-FROM mcr.microsoft.com/playwright:v1.49.0-jammy
+FROM mcr.microsoft.com/playwright:v1.63.0-jammy
 
 # ffmpeg does the recording and segmenting; pulseaudio gives it something to
 # record. dbus keeps pulseaudio quiet about not having a session bus.

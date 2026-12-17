@@ -8,11 +8,11 @@
   const motion = matchMedia('(prefers-reduced-motion: reduce)')
   let style = 'robot', draw, started = performance.now(), lastFrame = 0
   window.setCompanionCharacter = value => {
-    style = ['eve', 'walle', 'spongebob', 'alexa'].includes(value) ? value : 'robot'
+    style = 'robot'   // Buddy's own robot is the only character
     root.dataset.character = style
     canvas.hidden = style === 'robot'
     original.style.display = style === 'robot' ? '' : 'none'
-    canvas.setAttribute('aria-label', { alexa: 'Alexa-inspired speaker with an animated light ring', eve: 'EVE flying with a blue thruster flame', walle: 'WALL-E rolling on tank treads', spongebob: 'SpongeBob waving and blinking' }[style] || 'Robot companion')
+    canvas.setAttribute('aria-label', 'Buddy, a robot')
     started = performance.now()
   }
   const renderer = new URLSearchParams(location.search).get('renderer') || '../../bot/src/avatar/renderer.js'

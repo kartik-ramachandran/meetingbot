@@ -58,12 +58,13 @@ export const WORKING_DAYS = 22
 const round = n => Math.round(n * 100) / 100
 
 /** A per-meeting-hour breakdown for the current choices. */
-export function estimate({ transcription, summary, anthropicModel, talk, realtime, realtimeMemory }) {
+export function estimate({ transcription, summary, anthropicModel, talk, realtime, realtimeMemory, hosted = false }) {
   const parts = [
     { label: 'Transcript', perHour: TRANSCRIBE_PER_HOUR[transcription] ?? 0 },
     { label: 'Notes', perHour: notesPerHour(summary, { anthropicModel }) },
     { label: 'Talking back', perHour: !talk ? 0 : realtime ? (realtimeMemory === '5m' ? TALK_PER_HOUR.realtime5m : TALK_PER_HOUR.realtimeAll) : FREE.has(summary) ? 0 : TALK_PER_HOUR.standard },
-    { label: 'Bot in the call (compute)', perHour: BOT_COMPUTE_PER_HOUR },
+    // Only when it runs in the cloud: on this computer, the bot is just Edge.
+    ...(hosted ? [{ label: 'Bot in the call (compute)', perHour: BOT_COMPUTE_PER_HOUR }] : []),
   ].map(p => ({ ...p, perHour: round(p.perHour) }))
   return {
     pricesAsOf: PRICES_AS_OF,

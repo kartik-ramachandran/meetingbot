@@ -38,7 +38,7 @@ import { setup, catalog, summaryProvider } from './providers.js'
 import { visionProvider } from './vision.js'
 import * as storage from './storage.js'
 import * as settings from './settings.js'
-import { finish, botGone, readScreens, readMeetingChat, readTranscriptWithReplies, readTranscript, readTranscriptTurns, readSummary, readAttendees, readRequested, readConversation, prepareGreeting } from './pipeline.js'
+import { finish, botGone, readScreens, readMeetingChat, readTranscriptWithReplies, readTranscript, readTranscriptTurns, readSummary, readAttendees, readRequested, readConversation, prepareGreeting, retryNotesLater } from './pipeline.js'
 import { VOICES, voiceProviders, voiceFor, listVoices, synthesize } from './tts.js'
 import { realtimeConfigured, useRealtime, pickedVoice, REALTIME_VOICE } from './realtime.js'
 import { estimate, hint, TALK_PER_HOUR, CLAUDE_MODELS, FREE } from './costs.js'
@@ -132,6 +132,8 @@ function watchMeeting(rec) {
  * running and finishing notes that were cut off. Hosted, see reconcile().
  */
 export async function resume({ port } = {}) {
+  // Meetings kept while a chosen folder was away go back to it (storage.js).
+  storage.keepGathering()
   startScheduler(port)
   if (launcher.MODE === 'queue') {
     setInterval(() => reconcile().catch(e => console.error(`[app]   reconcile: ${e.message}`)), 30_000).unref()
@@ -142,6 +144,10 @@ export async function resume({ port } = {}) {
     if (rec.status === 'summarising') finish(rec.id)
     // A call it was hearing when the app closed: write up what there is.
     if (rec.platform === 'here' && ['starting', 'recording'].includes(rec.status)) botGone(rec.id).catch(() => {})
+  }
+  // Notes that failed before a restart get their next try.
+  for (const rec of await store.list({ ownerId: null })) {
+    if (rec.status === 'done' && rec.summaryError) retryNotesLater(rec.id, rec.notesTries || 1)
   }
   if (BLOB) startBlobCopies()
 }
@@ -229,8 +235,8 @@ async function sendBuddy(body, port, user) {
   }
 
   const botName = String(body.botName || '').trim().slice(0, 60) || 'Buddy'
-  const avatarStyle = body.avatarStyle ?? 'robot'
-  if (!['robot', 'eve', 'walle', 'spongebob', 'alexa'].includes(avatarStyle)) throw fail(400, 'Choose Robot, EVE, WALL-E, SpongeBob or Alexa-inspired.')
+  // Buddy's own robot is the only character now; an older page may still ask for another.
+  const avatarStyle = 'robot'
 
   // Now, or later: a join time more than a minute away schedules it.
   let joinAt = null
@@ -510,6 +516,7 @@ async function fullCatalog() {
       talk: s.talk ?? true,
       realtime: useRealtime(),
       realtimeMemory: s.realtimeMemory,
+      hosted: launcher.MODE === 'queue',
     }),
   }
 }
@@ -619,7 +626,7 @@ async function handleAuth(req, res, pathname, port) {
 
 async function chatAction(req, res, rec, user) {
   if (req.method === 'POST') {
-    if (user.local) throw fail(400, 'Importing a Teams chat needs Microsoft sign-in, which isn’t set up here. See the README, “Signing in with Microsoft”.')
+    if (user.local) throw fail(400, 'Importing a Teams chat needs Microsoft sign-in, which isn’t set up here. See GUIDE.md in Buddy’s repository, “Signing in with Microsoft”.')
     const body = await readJson(req)
     const chat = await importChat(rec, user, {
       link: body.link,

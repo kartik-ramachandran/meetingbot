@@ -264,7 +264,73 @@ async function summariseWithAzureOpenAI(system, prompt, { fast = false } = {}) {
  * token, which is what keeps this safe on the npm-shim path where a shell is
  * unavoidable — see claudeCli() for when that applies.
  */
-async function summariseWithClaudeCli(system, prompt, { fast = false } = {}) {
+// Claude Code takes over a second to start. When Buddy may be about to answer
+// someone out loud, one is started ahead (warmCli) and left waiting for its
+// question; it goes after two idle minutes.
+let spare = null
+
+function quickArgs() {
+  return ['--print', '--model', FAST.cli, '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+    '--include-partial-messages', '--restricted', '--permission-prompts', 'none', '--strict-mcp-config', '--no-session-persistence']
+}
+
+/** Have a quick Claude Code started and waiting. Cheap to call often. */
+export async function warmCli() {
+  if (spare && spare.child.exitCode === null && !spare.child.killed) {
+    spare.timer.refresh()
+    return
+  }
+  const { available, shell } = await claudeCli()
+  if (!available || (settings.get().summary && settings.get().summary !== 'claude-cli')) return
+  const child = spawn('claude', quickArgs(), { stdio: ['pipe', 'pipe', 'pipe'], shell, windowsHide: true })
+  child.on('error', () => {})
+  child.stdin.on('error', () => {})
+  const timer = setTimeout(() => { child.kill(); if (spare?.child === child) spare = null }, 120_000)
+  timer.unref?.()
+  spare = { child, timer }
+}
+
+/**
+ * One quick answer, read as it is written: onText(textSoFar) on every piece.
+ * Uses the waiting Claude Code if there is one.
+ */
+async function quickClaudeCli(system, prompt, onText) {
+  let child
+  if (spare && spare.child.exitCode === null && !spare.child.killed) {
+    child = spare.child
+    clearTimeout(spare.timer)
+    spare = null
+  } else {
+    const { shell } = await claudeCli()
+    child = spawn('claude', quickArgs(), { stdio: ['pipe', 'pipe', 'pipe'], shell, windowsHide: true })
+  }
+  return new Promise((resolve, reject) => {
+    let buffer = '', text = '', errors = '', settled = false
+    const finish = (error, value) => { if (settled) return; settled = true; clearTimeout(timer); child.kill(); error ? reject(error) : resolve(value) }
+    const timer = setTimeout(() => finish(new Error(`claude CLI timed out after ${CLI_TIMEOUT_MS}ms`)), CLI_TIMEOUT_MS)
+    child.stderr.on('data', d => { errors += d })
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', d => {
+      buffer += d
+      for (let i = buffer.indexOf('\n'); i !== -1; i = buffer.indexOf('\n')) {
+        let m = null
+        try { m = JSON.parse(buffer.slice(0, i)) } catch { /* not a message */ }
+        buffer = buffer.slice(i + 1)
+        if (m?.type === 'stream_event' && m.event?.type === 'content_block_delta' && m.event.delta?.type === 'text_delta') {
+          text += m.event.delta.text
+          try { onText?.(text) } catch { /* the listener's problem, not the answer's */ }
+        }
+        if (m?.type === 'result') finish(m.is_error ? new Error(String(m.result || 'Claude couldn’t answer').slice(0, 300)) : null, String(m.result || text).trim())
+      }
+    })
+    child.on('error', e => finish(new Error(`could not run the claude CLI: ${e.message}`)))
+    child.on('close', code => finish(new Error(`claude CLI exited ${code}: ${errors.trim().slice(0, 300)}`)))
+    child.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: `${system}\n\n---\n\n${prompt}` }] } }) + '\n')
+  })
+}
+
+async function summariseWithClaudeCli(system, prompt, { fast = false, onText } = {}) {
+  if (fast) return quickClaudeCli(system, prompt, onText)
   const args = [
     '--print',
     '--model', fast ? FAST.cli : CLI_MODEL,

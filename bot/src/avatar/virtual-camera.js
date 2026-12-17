@@ -23,7 +23,7 @@ const FPS = 24
  * microphone) with the bot's own.
  */
 export async function virtualMediaScript(name, { voice = false, avatarStyle = 'robot' } = {}) {
-  const style = ['eve', 'walle', 'spongebob', 'alexa'].includes(avatarStyle) ? avatarStyle : 'robot'
+  const style = 'robot'   // Buddy's own robot is the only character
   const renderer = (await readFile(new URL('./renderer.js', import.meta.url), 'utf8'))
     .replaceAll('export ', '')
   const expressions = (await readFile(new URL('./expression.js', import.meta.url), 'utf8')).replaceAll('export ', '')
@@ -92,8 +92,12 @@ export async function virtualMediaScript(name, { voice = false, avatarStyle = 'r
     return voiceOut.stream
   }
 
+  // Replies wait their turn; talking over the bot drops them (see __botHush).
+  let said = null, hushedAt = 0
   window.__botSay = (base64) => {
+    const asked = hushedAt
     speaking = speaking.then(async () => {
+      if (asked !== hushedAt) return 0
       voiceStream()
       if (voiceCtx.state !== 'running') await voiceCtx.resume()
       const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0))
@@ -102,8 +106,9 @@ export async function virtualMediaScript(name, { voice = false, avatarStyle = 'r
       src.buffer = buffer
       src.connect(voiceOut)
       saying = true
+      said = src
       try { await new Promise(done => { src.onended = done; src.start() }) }
-      finally { saying = false }
+      finally { saying = false; said = null }
       return buffer.duration
     })
     return speaking
@@ -133,6 +138,8 @@ export async function virtualMediaScript(name, { voice = false, avatarStyle = 'r
   }
   // Someone started talking over the bot: stop mid-word.
   window.__botHush = () => {
+    hushedAt++
+    try { said?.stop() } catch {}
     for (const src of streaming) { try { src.stop() } catch {} }
     streaming.clear()
     streamAt = 0

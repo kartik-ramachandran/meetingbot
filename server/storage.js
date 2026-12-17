@@ -89,6 +89,58 @@ async function meetingFolders(dir) {
 
 let moving = null
 
+/** Copy one meeting's folder, check the copy is whole, then remove the original. */
+async function carry(from, to, name) {
+  const src = path.join(from, name), dst = path.join(to, name)
+  await cp(src, dst, { recursive: true, errorOnExist: true, force: false })
+  const [a, b] = await Promise.all([sizeOf(src), sizeOf(dst)])
+  if (a.files !== b.files || a.bytes !== b.bytes) {
+    await rm(dst, { recursive: true, force: true }).catch(() => {})
+    throw new Error(`${name} didn’t copy whole`)
+  }
+  await rm(src, { recursive: true, force: true, maxRetries: 3 })
+}
+
+const IN_PROGRESS = new Set(['starting', 'joining', 'recording', 'summarising'])
+const inProgress = (dir, name) => {
+  try { return IN_PROGRESS.has(JSON.parse(readFileSync(path.join(dir, name, 'meeting.json'), 'utf8')).status) } catch { return false }
+}
+
+/**
+ * Bring meetings back together. While the chosen folder could not be reached,
+ * new meetings went into Buddy's own folder: when it is back, switch to it and
+ * move those across, so none drop out of the list. Run at start and every
+ * minute; never moves a meeting that is still going.
+ */
+export async function gather() {
+  if (!choosable || moving) return
+  if (store.unreachable) {
+    if (!isDir(store.unreachable)) return
+    const here = await meetingFolders(store.OUT)
+    if (here.some(n => inProgress(store.OUT, n))) return
+    console.log(`[store] ${store.unreachable} is back`)
+    store.useFolder(store.unreachable)
+  }
+  const to = path.resolve(store.OUT)
+  if (same(to, store.DEFAULT_OUT)) return
+  const strays = (await meetingFolders(store.DEFAULT_OUT)).filter(n => !inProgress(store.DEFAULT_OUT, n) && !existsSync(path.join(to, n)))
+  moving = to
+  try {
+    for (const name of strays) {
+      try { await carry(store.DEFAULT_OUT, to, name) } catch (e) { console.warn(`[store] couldn’t bring ${name} across: ${e.message}`) }
+    }
+    if (strays.length) console.log(`[store] brought ${strays.length} meeting(s) across to ${to}`)
+    await store.reload()
+  } finally { moving = null }
+}
+
+/** Keep checking, while a chosen folder is away. */
+export function keepGathering() {
+  if (!choosable) return
+  gather().catch(e => console.warn(`[store] ${e.message}`))
+  setInterval(() => gather().catch(e => console.warn(`[store] ${e.message}`)), 60_000).unref()
+}
+
 /** Moving right now: no meeting may start until it is done. */
 export const busy = () => moving !== null
 

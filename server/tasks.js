@@ -339,13 +339,13 @@ export async function startTasks(meetingId, requests, { from = 'speech', request
     const k = key(request)
     if (!k || seen.has(k)) continue
     if (seen.size >= MAX_PER_MEETING) {
-      console.log(`[task]  ${meetingId} has had ${MAX_PER_MEETING} tasks; not starting "${request.slice(0, 80)}"`)
+      console.log(`[task]  ${meetingId} has had ${MAX_PER_MEETING} tasks; not starting another`)
       break
     }
     seen.add(k)
     const task = { id: nextId(meetingId), request, from, requester: requester || null }
     await log(meetingId, { ...task, status: 'queued' })
-    console.log(`[task]  ${meetingId} ${task.id} queued (${from}): "${request.slice(0, 100)}"`)
+    console.log(`[task]  ${meetingId} ${task.id} queued (${from})`)
     started.push(task)
     track(run(meetingId, task, deps))
   }

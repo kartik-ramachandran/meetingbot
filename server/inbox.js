@@ -87,6 +87,12 @@ export function brief(user) {
   return `${list.length ? list.map((i, n) => `  ${n + 1}. ${JSON.stringify(i.subject)} with ${JSON.stringify(i.from)} (${what[i.kind]}${i.urgent ? ', urgent' : ''}): ${JSON.stringify(i.why)}${i.draft ? ' A reply is ready for them to look over on My day.' : ''}`).join('\n') : '  nothing needs them'}\n  (read ${new Date(now.at).toLocaleTimeString('en-GB')})`
 }
 
+/** How many emails needing them came in since then: news, for Heartbeat. */
+export const newSince = (user, since) => (mine(user).on ? open(user) : []).filter(i => i.when && Date.parse(i.when) >= since.getTime()).length
+
+/** Whether Buddy reads their Gmail. */
+export const isOn = user => Boolean(mine(user).on)
+
 /** What is worth speaking up about (desktop/alerts.js): someone waiting, or anything for today. */
 export const alerts = user => (mine(user).on ? open(user) : []).filter(i => i.kind === 'reply' || i.urgent)
   // The last message is part of the id: one more in the same thread is news again.

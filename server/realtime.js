@@ -170,7 +170,7 @@ async function converse(meetingId, bot) {
 
   /** Write down what it said. */
   async function said(reply, voice) {
-    console.log(`[rt]    ${meetingId} said "${reply.slice(0, 100)}"`)
+    console.log(`[rt]    ${meetingId} said ${reply.length} characters`)
     if (store.cached(meetingId)?.declined) return
     const entry = {
       at: new Date().toISOString(),
@@ -290,7 +290,7 @@ async function converse(meetingId, bot) {
               text: String(note.text || '').slice(0, 500),
               owner: note.owner || null, due: note.due || null, quote: '',
             }].filter(r => r.text), 0)
-            console.log(`[rt]    ${meetingId} noted ${fresh.length ? `"${note.text}"` : '(already had it)'}`)
+            console.log(`[rt]    ${meetingId} ${fresh.length ? 'noted something' : 'already had that note'}`)
             // Hand back the result, then let it confirm out loud.
             toModel({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: e.call_id, output: JSON.stringify({ saved: true }) } })
             toModel({ type: 'response.create' })
@@ -320,7 +320,7 @@ async function converse(meetingId, bot) {
             const started = request
               ? await startTasks(meetingId, [{ text: request }], { from: 'voice' }).catch(err => { console.error(`[rt]    ${meetingId} could not start a task: ${err.message}`); return [] })
               : []
-            console.log(`[rt]    ${meetingId} ${started.length ? `started ${started[0].id}: "${request.slice(0, 80)}"` : 'started no task (a repeat, the limit, or switched off)'}`)
+            console.log(`[rt]    ${meetingId} ${started.length ? `started ${started[0].id}` : 'started no task (a repeat, the limit, or switched off)'}`)
             toModel({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: e.call_id, output: JSON.stringify({ started: started.length > 0 }) } })
             toModel({ type: 'response.create' })
           }

@@ -171,7 +171,31 @@ Reply with JSON only, no other text:
  * second round trip.
  * @returns {Promise<{provider: string|null, reply: string|null, requests: object[]}>}
  */
-export async function converse({ botName, attendees = [], earlier = '', text, after = '' }) {
+/**
+ * The "reply" of a reply still being written: { text, done }, or null before
+ * it starts. JSON escapes are read as they come; one cut in half waits.
+ */
+export function replySoFar(written) {
+  const start = /"reply"\s*:\s*"/.exec(written || '')
+  if (!start) return null
+  let out = ''
+  for (let i = start.index + start[0].length; i < written.length; i++) {
+    const c = written[i]
+    if (c === '"') return { text: out, done: true }
+    if (c !== '\\') { out += c; continue }
+    const n = written[i + 1]
+    if (n === undefined) break
+    if (n === 'u') {
+      if (i + 6 > written.length) break
+      out += String.fromCharCode(parseInt(written.slice(i + 2, i + 6), 16)); i += 5; continue
+    }
+    out += n === 'n' || n === 't' || n === 'r' ? ' ' : n
+    i += 1
+  }
+  return { text: out, done: false }
+}
+
+export async function converse({ botName, attendees = [], earlier = '', text, after = '', onReply }) {
   const prompt = [
     attendees.length ? `People in the meeting: ${attendees.join(', ')}. Use these spellings for names.` : '',
     'Recent transcript:',
@@ -181,7 +205,7 @@ export async function converse({ botName, attendees = [], earlier = '', text, af
     after.trim(),
   ].filter(Boolean).join('\n')
 
-  const result = await ask(conversationSystem(botName), prompt, { fast: true })
+  const result = await ask(conversationSystem(botName), prompt, { fast: true, onText: onReply && (written => { const so = replySoFar(written); if (so) onReply(so.text, so.done) }) })
   if (!result) return { provider: null, reply: null, requests: [] }
   const requests = parse(result.text)
   let reply = null

@@ -36,6 +36,19 @@ checkHosted()
 // endpoint with it: log it and carry on.
 process.on('unhandledRejection', err => console.error('[server] unhandled:', err?.stack || err))
 
+// Another website can point a name of its own at this computer (DNS
+// rebinding) and so read the page as if it were its own. Asked for by any name
+// but this server's, the web app does not answer. Only where that is knowable:
+// on this computer alone, or at a public address.
+const LOOPBACK = ['127.0.0.1', 'localhost', '::1'].includes(HOST)
+const NAMES = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, `[::1]:${PORT}`,
+  ...(PUBLIC_URL ? [new URL(PUBLIC_URL).host] : []),
+  ...(process.env.ALLOWED_HOSTS || '').split(',').map(h => h.trim()).filter(Boolean)].map(h => h.toLowerCase()))
+export function rightHost(host) {
+  if (!LOOPBACK && !PUBLIC_URL) return true
+  return NAMES.has(String(host || '').toLowerCase())
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     // The bots' endpoints, where the meeting's work happens in this process.
@@ -44,7 +57,8 @@ const server = http.createServer(async (req, res) => {
     // A health check for the load balancer: up, and able to reach the records.
     if (req.url === '/healthz') return send(res, 200, { ok: true })
 
-    // Everything else is the web app and its API.
+    // Everything else is the web app and its API, for this server's own name only.
+    if (!rightHost(req.headers.host)) return send(res, 421, { error: 'This isn’t Buddy’s address.' })
     await handleApp(req, res, { port: PORT })
   } catch (err) {
     // A status means a message meant for the user, like a bad link; not a bug.

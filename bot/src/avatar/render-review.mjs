@@ -10,7 +10,7 @@ try {
   const desktop = await readFile(new URL('../../../desktop/assets/companion.html', import.meta.url), 'utf8')
   const robot = desktop.match(/<svg[\s\S]*?<\/svg>/)[0]
   await page.evaluate(robot => {
-    for (const pose of ['Resting', 'Waving', 'Walking']) for (const [style, label] of [['robot','Robot'],['eve','EVE'],['walle','WALL-E'],['spongebob','SpongeBob'],['alexa','Speaker']]) {
+    for (const pose of ['Resting', 'Waving', 'Walking']) for (const [style, label] of [['robot','Robot']]) {
       const card = document.createElement('div'); card.style = 'text-align:center'; card.textContent = `${label} · ${pose}`; document.body.append(card)
       if(style==='robot') {
         const holder=document.createElement('div'); holder.style='width:280px;height:350px;display:grid;place-items:center';holder.innerHTML=robot;card.append(holder)

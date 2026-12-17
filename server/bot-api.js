@@ -14,6 +14,7 @@
 //   POST /api/meetings/bot/:id/outbox     { id, ok }: whether it posted it
 //   POST /api/meetings/bot/:id/asked      whether it managed to ask, in the chat, if everyone is happy to be recorded
 //   POST /api/meetings/bot/:id/told       someone in the meeting told it to leave
+//   POST /api/meetings/bot/:id/hush       someone talked over it: drop what it was about to say
 //   POST /api/meetings/bot/:id/stop       the bot left
 //   POST /api/meetings/bot/:id/fail       the bot could not do its job
 //
@@ -24,7 +25,7 @@ import { mkdir, writeFile, appendFile } from 'node:fs/promises'
 import path from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import * as store from './store.js'
-import { queueTranscription, transcribed, finish, waitForSpeech, queueUtterance, listenForNo, readSummary, screenSeen, writeRecap } from './pipeline.js'
+import { hush, queueTranscription, transcribed, finish, waitForSpeech, queueUtterance, listenForNo, readSummary, screenSeen, writeRecap } from './pipeline.js'
 import * as settings from './settings.js'
 import { describeScreen } from './vision.js'
 import { chatText } from './chat-format.js'
@@ -83,7 +84,7 @@ function authorised(req, rec) {
   return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-const ROUTE = /^\/api\/meetings\/bot\/([^/]+)\/(chunk|stop|fail|speech|utterance|wrapup|notes|chat|screen|recap|thread|posted|outbox|asked|told)(?:\?.*)?$/
+const ROUTE = /^\/api\/meetings\/bot\/([^/]+)\/(chunk|stop|fail|speech|utterance|wrapup|notes|chat|screen|recap|thread|posted|outbox|asked|told|hush)(?:\?.*)?$/
 
 /** Handle the request if it is the bot's; false if it is not. */
 export async function handleBotRequest(req, res) {
@@ -111,6 +112,9 @@ async function handleBot(req, res, meetingId, action) {
   try {
     // GET …/speech — the bot waits here (up to 20 s) for the next thing to
     // say, and gets it the moment it is ready. 204 when nothing came.
+    // POST …/hush — someone talked over the bot: drop what it was about to say.
+    if (action === 'hush') { hush(meetingId); res.writeHead(204); return res.end() }
+
     if (action === 'speech') {
       const next = await waitForSpeech(meetingId, 20000)
       if (res.destroyed) return
@@ -296,7 +300,7 @@ async function handleBot(req, res, meetingId, action) {
       await appendFile(path.join(dir, 'screens.jsonl'), JSON.stringify(entry) + '\n')
       await store.update(meetingId, { screens: n })
       screenSeen(meetingId, seen.text)
-      console.log(`[screen] ${meetingId} #${n} — ${seen.text.split('\n')[0].slice(0, 100)}`)
+      console.log(`[screen] ${meetingId} #${n} read (${seen.text.length} characters)`)
       return send(res, 200, { kind: 'screen' })
     }
 

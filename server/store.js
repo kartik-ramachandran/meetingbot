@@ -16,7 +16,7 @@ import { mkdir, readFile, writeFile, readdir, rm, rename } from 'node:fs/promise
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { mkdirSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { STORE } from './config.js'
 import { seal, open } from './secrets.js'
 import * as settings from './settings.js'
@@ -32,11 +32,14 @@ export let unreachable = null
 export let OUT = (() => {
   const chosen = STORE === 'file' ? settings.get().folder : null
   if (!chosen) return DEFAULT_OUT
-  try { mkdirSync(chosen, { recursive: true }); return chosen } catch (e) {
-    unreachable = chosen
-    console.warn(`[store] can’t reach ${chosen} (${e.code || e.message}); keeping meetings in ${DEFAULT_OUT} for now`)
-    return DEFAULT_OUT
-  }
+  // Only a folder that is there: one that has gone (a drive not plugged in, a
+  // cloud app not running) is never quietly made again, empty.
+  let there = false
+  try { there = statSync(chosen).isDirectory() } catch { /* not there */ }
+  if (there) return chosen
+  unreachable = chosen
+  console.warn(`[store] can’t reach ${chosen}; keeping new meetings in ${DEFAULT_OUT} until it’s back`)
+  return DEFAULT_OUT
 })()
 // The tray's Open recordings folder opens wherever they are.
 process.env.OUT_DIR = OUT

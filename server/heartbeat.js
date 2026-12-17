@@ -13,7 +13,8 @@
 //
 // Mail, calendar and chats need Microsoft sign-in with "work" access (Mail.Read,
 // Calendars.Read, Chat.Read). Without it, Heartbeat still reads Buddy's own
-// meetings and notes.
+// meetings and notes, Gmail when Email is switched on (inbox.js, through the
+// person's own Claude account), and the calendars connected on My day (pa.js).
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
@@ -23,6 +24,8 @@ import * as store from './store.js'
 import { ask } from './summarise.js'
 import { readSummary } from './pipeline.js'
 import { graph, canReadWork } from './auth.js'
+import * as inbox from './inbox.js'
+import * as pa from './pa.js'
 
 const env = process.env
 // Every hour of the working day: cheap, because an hour with nothing new skips the AI (see run).
@@ -124,8 +127,18 @@ async function lookAround(user, since) {
     if (upcoming.length) seen.push(`Buddy is booked to join: ${upcoming.map(m => `${m.platform} at ${m.joinAt}`).join('; ')}`)
   } catch (e) { unreachable.push(`Buddy's meetings (${e.message})`) }
 
+  // Gmail, as Buddy last read it, and the calendars on My day: both without Microsoft sign-in.
+  try {
+    const mail = inbox.brief(user)
+    if (mail) { seen.push(`Their Gmail, what needs them (as Buddy last read it):\n${mail}`); fresh += inbox.newSince(user, since) }
+  } catch (e) { unreachable.push(`Gmail (${clip(e.message, 120)})`) }
+  try {
+    const day = await pa.brief(user)
+    if (day?.text) seen.push(`Their calendar, from My day:\n${clip(day.text, 6000)}`)
+  } catch (e) { unreachable.push(`the calendar on My day (${clip(e.message, 120)})`) }
+
   if (!(await canReadWork(user))) {
-    unreachable.push('mail, calendar and Teams chats (Microsoft sign-in with work access is not connected)')
+    unreachable.push('Outlook mail and Teams chats (Microsoft sign-in with work access is not connected)')
     return { seen, unreachable, fresh }
   }
   const read = resource => graph(user, resource)   // GET only: Heartbeat never writes
@@ -343,6 +356,8 @@ export async function view(user) {
     enabled: me.enabled,
     running: running.has(user.id),
     connected: await canReadWork(user),
+    // What else it reads, without Microsoft sign-in.
+    reads: { gmail: inbox.isOn(user), calendar: pa.connected(user) },
     times: TIMES,
     reflection: REFLECTION,
     lastRun: me.lastRun,

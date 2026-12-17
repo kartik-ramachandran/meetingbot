@@ -106,6 +106,7 @@ h1, h2, h3 { font-family: var(--display); letter-spacing: -.045em; line-height: 
 .end h2 { font-size: clamp(44px, 7vw, 96px); font-weight: 800; }
 .end h2 span { background: linear-gradient(95deg, #3c9a2a, #1b7a4f); -webkit-background-clip: text; background-clip: text; }
 .end > p { margin: 18px 0 0; color: var(--muted); font-size: 19px; }
+.small { margin: 16px 0 0; font-size: 14.5px; color: #a9c7b4; } .small a { color: var(--mint); } .end .small { color: var(--muted); } .end .small a { color: #1b7a4f; }
 .end .ctas { justify-content: center; }
 .end .btn.ghost { border-color: var(--ink); color: var(--ink); }
 .end .btn.ghost:hover { background: #0c1f160d; }

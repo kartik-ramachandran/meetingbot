@@ -11,7 +11,8 @@ import { KINDS, INTERVALS, wellbeingState, wellbeingCandidate, wellbeingShown, f
 const here = path.dirname(fileURLToPath(import.meta.url))
 export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp = () => {}, openPage = () => openApp(), notify = () => {}, menuIcon = () => undefined, changed }) {
   const state = prefs.companion ||= { enabled: true, corner: 'right', notes: [] }
-  if (['tom', 'jerry', 'thomas', 'ironman'].includes(state.avatarStyle)) { state.avatarStyle = 'robot'; savePrefs() }
+  // Characters Buddy no longer has: back to its own robot.
+  if (state.avatarStyle && state.avatarStyle !== 'robot') { state.avatarStyle = 'robot'; savePrefs() }
   let overlay, ready = false, current = null, busy = false, acting = false, expiry, lastShown = 0, closed = false
   const greeting = { demo: true, title: 'A little help, right on time.', text: 'I’ll walk over before your meetings and when your notes are ready. Set a reminder from any meeting’s Notes tab.', kind: 'demo' }
   // Saved settings may switch hands-free on or off (a pause, the tray checkbox).
@@ -567,13 +568,8 @@ export function createCompanion({ home, prefs, savePrefs, openMeeting, openApp =
     talk: () => listen(),
     recording: () => Boolean(recording),
     stopRecording: () => void stopRecording(),
-    characterMenu: () => ({
-      label: 'Choose character', icon: menuIcon('character'),
-      submenu: [['robot', 'Robot'], ['eve', 'EVE'], ['walle', 'WALL-E'], ['spongebob', 'SpongeBob'], ['alexa', 'Alexa-inspired']].map(([value, label]) => ({
-        label, type: 'radio', checked: (state.avatarStyle || 'robot') === value,
-        click: () => { state.avatarStyle = value; hide(); save(); show(greeting, true) },
-      })),
-    }),
+    // One character now, Buddy's own robot: nothing to choose.
+    characterMenu: () => null,
     menu: () => ({ label: 'Robot companion', icon: menuIcon('companion'), submenu: [
       { label: 'Talk to Buddy', icon: menuIcon('talk'), accelerator: HOTKEY, click: () => listen() },
       { label: 'Listen for “Hey Buddy”', type: 'checkbox', checked: state.handsFree === true, click: item => { state.handsFree = item.checked; save(); tellHandsFree() } },

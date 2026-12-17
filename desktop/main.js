@@ -16,12 +16,13 @@
 import { app, BrowserWindow, Tray, Menu, dialog, ipcMain, powerSaveBlocker, session, shell, nativeImage } from 'electron'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
-import { existsSync, cpSync, copyFileSync, mkdirSync, writeFileSync, readFileSync, createWriteStream } from 'node:fs'
+import { existsSync, cpSync, copyFileSync, mkdirSync, writeFileSync, readFileSync, createWriteStream, rmSync, statSync, renameSync } from 'node:fs'
 import { format } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createCompanion } from './companion.js'
 import { callsIn, matchCalls, createCallWatch } from './calls.js'
 import { createListener } from './listen.js'
+import { watchForUpdates } from './updates.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.NOTETAKER_PORT || 47200)
@@ -53,8 +54,15 @@ mkdirSync(data, { recursive: true })
 if (!app.requestSingleInstanceLock()) app.exit(0)
 
 // Everything the app and its server say goes to buddy.log in the app's
-// folder, for when something goes wrong on someone's computer.
-const logFile = createWriteStream(path.join(data, 'buddy.log'), { flags: 'a' })
+// folder, for when something goes wrong on someone's computer. It says what
+// happened, never what was said in a meeting. Logs from before version 0.8
+// did hold some of that, so they go; and it never grows past a couple of MB.
+const logPath = path.join(data, 'buddy.log'), oldLog = path.join(data, 'buddy-old.log'), logMark = path.join(data, '.log-v2')
+try {
+  if (!existsSync(logMark)) { rmSync(logPath, { force: true }); rmSync(oldLog, { force: true }); writeFileSync(logMark, '') }
+  if (statSync(logPath, { throwIfNoEntry: false })?.size > 2 * 1024 * 1024) renameSync(logPath, oldLog)
+} catch { /* keep going with the log as it is */ }
+const logFile = createWriteStream(logPath, { flags: 'a' })
 for (const level of ['log', 'warn', 'error']) {
   const original = console[level].bind(console)
   console[level] = (...args) => {
@@ -89,6 +97,7 @@ let quitting = false
 let bots = 0
 let awake = null
 let companion = null
+let update = null      // { version, url }: a newer Buddy on GitHub
 
 // Phosphor icons for the tray's menu (MIT): 16 px, and @2x beside each.
 const menuIcon = name => nativeImage.createFromPath(path.join(here, 'assets', 'menu', `${name}.png`))
@@ -192,7 +201,11 @@ async function chooseSetupFile(parent) {
 }
 
 async function firstRun() {
-  if (existsSync(envFile)) return
+  // Buddy needs no setup file: speech is built in, and Claude Code (signed in
+  // on this computer) writes the notes. A setup file is only for a team's own
+  // AI services, loaded from the tray when someone sends one. So no question
+  // here, unless asked for (BUDDY_ASK_FOR_SETUP=1).
+  if (existsSync(envFile) || process.env.BUDDY_ASK_FOR_SETUP !== '1') return
   const { response } = await dialog.showMessageBox({
     type: 'info', icon: menuIcon('info'),
     title: 'Set up Buddy',
@@ -266,10 +279,10 @@ function updateTray() {
       ...(companion.recording() ? [{ label: 'Stop screen recording', icon: menuIcon('stop'), click: () => companion.stopRecording() }] : []),
       { label: 'Check for calls in progress', icon: menuIcon('call'), click: () => checkCalls() },
       { label: 'Show the robot', icon: menuIcon('robot'), click: () => companion.summon() },
-      companion.characterMenu(),
       companion.menu(),
     ] : []),
     { type: 'separator' },
+    ...(update ? [{ label: `Get Buddy ${update.version}`, icon: menuIcon('open'), click: () => shell.openExternal(update.url) }] : []),
     { label: 'Load setup file…', icon: menuIcon('setup'), click: async () => {
       if (await chooseSetupFile(win)) { app.relaunch(); quit(true) }
     } },
@@ -377,6 +390,16 @@ Details are in ${path.join(data, 'buddy.log')}.\n\nIf another copy is running, q
     openPage: hash => { showWindow(); win.loadURL(`${URL_HOME}${hash}`) },
   })
   watchCalls(notify)
+  // A newer Buddy: in the tray menu, and said once per version.
+  if (app.isPackaged) watchForUpdates({ current: app.getVersion(), onFound: found => {
+    const fresh = update?.version !== found.version
+    update = found
+    updateTray()
+    if (fresh && prefs.toldAboutUpdate !== found.version) {
+      prefs.toldAboutUpdate = found.version; savePrefs()
+      notify({ title: `Buddy ${found.version} is ready`, text: 'Click to download it. Your meetings and settings stay as they are.', click: () => shell.openExternal(found.url) })
+    }
+  } })
   updateTray()
   if (!hidden) showWindow()
 })

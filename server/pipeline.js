@@ -12,7 +12,7 @@ import { readImportedChat } from './teamschat.js'
 import { writeFile, appendFile, rm, mkdir, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { transcribeSegment } from './transcribe.js'
-import { summarise } from './summarise.js'
+import { summarise, warmCli } from './summarise.js'
 import { mentions, nearlyNamed, namePattern, extractRequests, converse } from './requests.js'
 import { summaryProvider } from './providers.js'
 import { synthesize } from './tts.js'
@@ -175,6 +175,48 @@ function queueSpeech(meetingId, item) {
   if (wake) { listeners.delete(meetingId); wake() }
 }
 
+// Someone talked over Buddy: what it was going to say next is dropped, and so
+// is the rest of the answer it is still writing.
+const hushes = new Map()     // meetingId -> how many times it has been hushed
+export function hush(meetingId) {
+  hushes.set(meetingId, (hushes.get(meetingId) || 0) + 1)
+  speech.set(meetingId, (speech.get(meetingId) || []).filter(i => i.keep))
+}
+
+/**
+ * Say an answer as it is written: each sentence goes to the voice, and on to
+ * the bot, the moment it is whole, so the first is heard while the rest is
+ * still being thought of. hear(textSoFar, done); then said() when it is all in.
+ */
+function sayAsItComes(meetingId) {
+  const asOf = hushes.get(meetingId) || 0
+  let spoken = 0, queue = Promise.resolve(), voice = null, firstAt = null
+  const say = sentence => {
+    queue = queue.then(async () => {
+      if ((hushes.get(meetingId) || 0) !== asOf || !sentence.trim()) return
+      const { provider, voice: v, audio } = await synthesize(sentence.trim())
+      if ((hushes.get(meetingId) || 0) !== asOf) return
+      voice ??= `${provider}:${v}`
+      firstAt ??= Date.now()
+      queueSpeech(meetingId, { audio, text: sentence.trim() })
+    }).catch(e => console.error(`[say]   ${meetingId} failed: ${e.message}`))
+  }
+  return {
+    hear(text, done) {
+      const rest = text.slice(spoken)
+      // Whole sentences only: one that ends the text so far may not have ended.
+      const whole = /^[\s\S]*?[.!?…]["')\]]*(?=\s)/.exec(rest)
+      if (whole && whole[0].trim().split(/\s+/).length >= 3) { spoken += whole[0].length; say(whole[0]); return this.hear(text, done) }
+      if (done && rest.trim()) { spoken = text.length; say(rest) }
+    },
+    async said(reply) {
+      this.hear(reply, true)
+      await queue
+      return { voice, firstAt, cut: (hushes.get(meetingId) || 0) !== asOf }
+    },
+  }
+}
+
 /** The next reply for the bot to say, or null. */
 export function takeSpeech(meetingId) {
   const list = (speech.get(meetingId) || []).filter(fresh)
@@ -232,6 +274,8 @@ export function queueUtterance(meetingId, audio) {
 }
 
 async function handleUtterance(meetingId, audio, heardAt) {
+  // While Whisper writes down what was said, Claude Code gets started.
+  warmCli().catch(() => {})
   const dir = path.join(store.meetingDir(meetingId), 'live')
   await mkdir(dir, { recursive: true })
   const file = path.join(dir, `${heardAt}.wav`)
@@ -247,7 +291,7 @@ async function handleUtterance(meetingId, audio, heardAt) {
   }
   const sttMs = Date.now() - heardAt
   if (!text) { console.log(`[live]  ${meetingId} heard nothing it could transcribe (${path.basename(file)})`); return }
-  console.log(`[live]  ${meetingId} heard "${text.slice(0, 120)}" (${sttMs}ms)`)
+  console.log(`[live]  ${meetingId} heard ${text.split(/\s+/).length} words (${sttMs}ms)`)
 
   if (askedToGo(text, botName)) { await toldToGo(meetingId); return }
 
@@ -308,20 +352,25 @@ async function respond(meetingId, text, heardAt, sttMs) {
   const transcriptSoFar = (await readTranscript(meetingId)) || ''
   const recent = (recentSpeech.get(meetingId) || []).filter(r => r.at < heardAt).map(r => r.text).join(' ')
   const llmStart = Date.now()
+  const voice = sayAsItComes(meetingId)
   const { provider, reply, requests } = await converse({
     botName,
     attendees: await readAttendees(meetingId),
     earlier: `${transcriptSoFar.slice(-3000)}\n${recent}`,
     text,
+    onReply: (so, done) => voice.hear(so, done),
   })
   const llmMs = Date.now() - llmStart
   await saveRequests(meetingId, requests, 0)
-  if (reply) {
-    const ttsStart = Date.now()
-    await speak(meetingId, text, reply, { timing: { sttMs, llmMs, provider } })
-    answeredAt.set(meetingId, Date.now())
-    console.log(`[live]  ${meetingId} answered in ${Date.now() - heardAt}ms after the pause (transcribe ${sttMs}, think ${llmMs}, voice ${Date.now() - ttsStart})`)
-  }
+  if (!reply) return
+  const { voice: spokeWith, firstAt, cut } = await voice.said(reply)
+  answeredAt.set(meetingId, Date.now())
+  const firstMs = firstAt ? firstAt - heardAt : null
+  const entry = { at: new Date().toISOString(), heard: text.slice(0, 600), reply, voice: spokeWith, ...(cut ? { cut: true } : {}),
+    timing: { sttMs, llmMs, firstVoiceMs: firstMs, provider } }
+  await appendFile(path.join(store.meetingDir(meetingId), 'conversation.jsonl'), JSON.stringify(entry) + '\n')
+  await appendFile(path.join(store.meetingDir(meetingId), 'transcript.txt'), `[${botName} replied: ${reply}]\n`)
+  console.log(`[live]  ${meetingId} started answering ${firstMs}ms after the pause (transcribe ${sttMs}, think ${llmMs}${cut ? ', talked over' : ''})`)
 }
 
 /** What was said to the bot and what it said back. */
@@ -408,7 +457,7 @@ async function speak(meetingId, heard, reply, { transcript = true, timing } = {}
     const { provider, voice, audio } = await synthesize(reply)
     queueSpeech(meetingId, { audio, text: reply })
     Object.assign(entry, { voice: `${provider}:${voice}` })
-    console.log(`[say]   ${meetingId} — "${reply.slice(0, 80)}" (${provider}, ${audio.length} bytes)`)
+    console.log(`[say]   ${meetingId} — ${reply.length} characters (${provider}, ${audio.length} bytes)`)
   } catch (e) {
     entry.error = `Could not speak the reply: ${e.message}`
     console.error(`[say]   ${meetingId} failed: ${e.message}`)
@@ -569,14 +618,34 @@ async function writeNotes(meetingId) {
       return
     }
     await files.writeText(meetingId, 'summary.md', result.text + '\n')
-    console.log(`[sum]   ${meetingId} — summarised by ${result.provider}\n\n${result.text}\n`)
+    console.log(`[sum]   ${meetingId} — summarised by ${result.provider} (${result.text.length} characters)`)
     // For their owner to look over, change and share: nobody else is sent them (share.js).
     await files.writeText(meetingId, 'share.txt', '').catch(() => {})
-    await store.update(meetingId, { status: 'done', summaryProvider: result.provider, ...(settings.get().postNotes !== false && rec?.share !== 'shared' ? { share: 'waiting' } : {}) })
+    await store.update(meetingId, { status: 'done', summaryProvider: result.provider, notesTries: 0, ...(settings.get().postNotes !== false && rec?.share !== 'shared' ? { share: 'waiting' } : {}) })
   } catch (e) {
-    console.error(`[sum]   ${meetingId} failed: ${e.message}`)
-    await store.update(meetingId, { status: 'done', summaryError: e.message })
+    const tries = (rec?.notesTries || 0) + 1
+    console.error(`[sum]   ${meetingId} failed (try ${tries}): ${e.message}`)
+    await store.update(meetingId, { status: 'done', summaryError: e.message, notesTries: tries })
+    retryNotesLater(meetingId, tries)
   }
+}
+
+// A failed write-up is tried again by itself: the AI service may be down for a
+// while, or a login may need renewing. After that, Try again on the meeting's page.
+export const NOTES_RETRY_MS = [60_000, 5 * 60_000, 30 * 60_000]
+const retrying = new Map()
+
+/** Try the notes again in a while, unless that has been tried enough already. */
+export function retryNotesLater(meetingId, tries) {
+  const wait = NOTES_RETRY_MS[tries - 1]
+  if (wait === undefined || retrying.has(meetingId)) return
+  const timer = setTimeout(async () => {
+    retrying.delete(meetingId)
+    const moved = await store.transition(meetingId, 'done', { status: 'summarising', summaryError: null }).catch(() => null)
+    if (moved) finish(meetingId)
+  }, wait)
+  timer.unref?.()
+  retrying.set(meetingId, timer)
 }
 
 /**

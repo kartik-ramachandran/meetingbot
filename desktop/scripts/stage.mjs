@@ -28,7 +28,7 @@ cpSync(path.join(repo, 'bot', 'src'), path.join(stage, 'bot', 'src'), { recursiv
 cpSync(path.join(repo, 'bot', 'package.json'), path.join(stage, 'bot', 'package.json'))
 // The bot pins playwright-core to match the browsers inside its Docker image.
 // The desktop app drives the Microsoft Edge installed on the PC instead, which
-// updates itself: an old Playwright cannot start a new Edge (1.49 fails on
+// updates itself: an old Playwright cannot start a new Edge (1.49 failed on
 // Edge 154 with "browser has been closed"). So the desktop's copy of the bot
 // uses a current Playwright; raise it when Edge moves on again.
 const DESKTOP_PLAYWRIGHT = '1.63.0'

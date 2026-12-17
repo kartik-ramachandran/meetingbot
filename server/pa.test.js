@@ -24,7 +24,8 @@ const pa = await import('./pa.js')
 const closeWindow = () => { for (const w of windows.splice(0)) w.r() }
 const me = { local: true }
 const settle = async (until) => { for (let i = 0; i < 100; i++) { const v = await pa.view(me); if (until(v)) return v; await new Promise(r => setTimeout(r, 10)) } assert.fail('never happened') }
-const events = v => v.days.flatMap(d => d.events)
+// Each meeting once: one that runs past midnight (when the tests run late in the evening) is on two days.
+const events = v => [...new Map(v.days.flatMap(d => d.events).map(e => [`${e.title} ${e.start}`, e])).values()]
 
 test('signing in: the window opens, is closed, and the calendar is read', async () => {
   await pa.addCalendar(me, { kind: 'browser', site: 'google' })

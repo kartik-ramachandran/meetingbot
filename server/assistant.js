@@ -165,7 +165,7 @@ export async function handleAssistant(req, res, user, { join } = {}) {
     const result = await ask(SYSTEM, prompt, { fast: true })
     if (!result) return send(res, 200, { heard, say: 'No AI service is set up for me to answer with yet. Add one in the setup file.' })
     let { say, action } = parseReply(result.text)
-    console.log(`[buddy] heard "${heard.slice(0, 100)}" → ${action ? action.type : 'answer'} (${result.provider})`)
+    console.log(`[buddy] heard ${heard.split(/\s+/).length} words → ${action ? action.type : 'answer'} (${result.provider})`)
     if (action && LOOKUPS.includes(action.type)) ({ say, action } = await lookUp(action, heard, prompt, userKey))
     if (action?.type === 'open_url' && !publicUrl(action.url)) action = null
     // In the places they have connected. The answer is words only: nothing found there can make it act.

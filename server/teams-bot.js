@@ -261,7 +261,7 @@ export async function notesForMeeting(conversationId, { wait = true } = {}) {
     await store.update(rec.id, { status: 'done', summaryProvider: result.provider, notesPosted: true, notesPostedBy: 'teams-app' })
     remember(conversationId, { lastMeeting: rec.id })
     await say({ id: conversationId, serviceUrl: chat.serviceUrl }, `**Notes from ${title}**\n\n${result.text}`)
-    console.log(`[teams] notes for "${title}" from its Teams transcript (${transcript.split('\n').length} turns, ${result.provider})`)
+    console.log(`[teams] notes for ${rec.id} from its Teams transcript (${transcript.split('\n').length} turns, ${result.provider})`)
     return rec.id
   } catch (e) {
     console.error(`[teams] notes for ${conversationId}: ${e.message}`)

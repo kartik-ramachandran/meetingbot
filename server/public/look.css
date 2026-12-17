@@ -290,6 +290,15 @@ input[type="radio"]:checked::before { background: var(--ink); } input[type="chec
 .store-card.is-moving .store-place { opacity: .55; }
 @media (max-width: 640px) { .store-now { grid-template-columns: auto minmax(0, 1fr); } .store-now > .secondary { grid-column: 1 / -1; justify-self: start; } .store-now h3 { font-size: 24px; } .store-go { display: none; } }
 @media (prefers-reduced-motion: reduce) { .store-status .icon { animation: none; } .store-place { transition: none; } }
+/* Buddy's own questions, in place of the browser's */
+.ask { width: min(480px, calc(100% - 32px)); padding: 30px 30px 24px; border: 0; background: #fff; color: var(--ink); box-shadow: 0 40px 120px -20px #000a; animation: ask-in .4s var(--spring); }
+.ask h2 { margin: 0 0 10px; font-size: 26px; line-height: 1.15; }
+.ask p { margin: 0 0 10px; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
+.ask-acts { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+.ask-acts button { min-height: 46px; padding: 0 22px; border-radius: 99px; font-weight: 700; } .ask .danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+@keyframes ask-in { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+@media (prefers-reduced-motion: reduce) { .ask { animation: none; } }
+.notes-failed { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .who-does td:first-child { width: 32%; } .who-does .hint { margin: 2px 0 0; } .stays { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 10px; border-radius: 99px; background: var(--lime); color: var(--ink); font-weight: 600; } .stays .icon { width: 18px; height: 18px; }
 .help-section { font-size: 15.5px; } .help-section .hint { font-size: 14px; } .cost { background: radial-gradient(120% 120% at 0 0, #efffb8, #fff 60%); }
 .signin-card { border-radius: 36px; }

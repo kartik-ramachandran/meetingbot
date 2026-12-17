@@ -78,6 +78,13 @@ export async function postUtterance({ apiBase, meetingId, token, wav }) {
   })
 }
 
+/** Someone talked over the bot: the server drops what it was about to say. */
+export async function postHush({ apiBase, meetingId, token }) {
+  await fetch(`${apiBase}/api/meetings/bot/${meetingId}/hush`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
+  })
+}
+
 /**
  * Leaving with the notes: stop counting the meeting as going on and have the
  * server write the notes now, then wait for them (up to `ms`). Returns

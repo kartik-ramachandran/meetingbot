@@ -73,7 +73,7 @@ export class Mouth {
       if (turn !== this.turn) return
       this.ms = (this.ms || 0) + pcm.length / 48
       this.play(pcm)
-    }).catch(e => console.error(`[rt]    could not say "${text.slice(0, 40)}": ${e.message}`))
+    }).catch(e => console.error(`[rt]    could not say a sentence: ${e.message}`))
   }
 
   /** Someone is talking: say no more. */

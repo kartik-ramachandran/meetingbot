@@ -71,3 +71,30 @@ test('and back to this computer, which clears the choice', async () => {
   assert.equal(readdirSync(out).length, 2)
   assert.equal(settings.get().folder, undefined)
 })
+
+test('a chosen folder that has gone is not made again, and meetings from meanwhile go back when it returns', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { renameSync, rmSync } = await import('node:fs')
+  const base = mkdtempSync(path.join(os.tmpdir(), 'buddy-away-'))
+  const mine = path.join(base, 'Buddy', 'recordings'), cloud = path.join(base, 'Cloud', 'Buddy'), set = path.join(base, 'Buddy', 'settings.json')
+  const make = (dir, id, status = 'done') => { mkdirSync(path.join(dir, id), { recursive: true }); writeFileSync(path.join(dir, id, 'meeting.json'), JSON.stringify({ id, status, url: 'https://x', createdAt: new Date().toISOString() })) }
+  make(cloud, '2026-12-01-aaaaaaaa'); mkdirSync(mine, { recursive: true }); writeFileSync(set, JSON.stringify({ folder: cloud }))
+  const run = code => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `const store = await import(${JSON.stringify(new URL('./store.js', import.meta.url).href)}); const storage = await import(${JSON.stringify(new URL('./storage.js', import.meta.url).href)}); await store.init(); ${code}`], { env: { ...process.env, OUT_DIR: mine, SETTINGS_FILE: set }, encoding: 'utf8' }).trim().split('\n').pop())
+  const look = 'console.log(JSON.stringify({ out: store.OUT, away: store.unreachable, ids: (await store.list({ ownerId: null })).map(r => r.id) }))'
+
+  renameSync(path.join(base, 'Cloud'), path.join(base, 'Gone'))
+  let now = run(look)
+  assert.equal(now.out, mine)
+  assert.equal(now.away, cloud)
+  assert.equal(existsSync(cloud), false, 'no empty folder made in its place')
+
+  make(mine, '2026-12-02-bbbbbbbb')
+  make(mine, '2026-12-03-cccccccc', 'recording')
+  renameSync(path.join(base, 'Gone'), path.join(base, 'Cloud'))
+  now = run(`await storage.gather(); ${look}`)
+  assert.equal(now.out, cloud)
+  assert.deepEqual(now.ids.sort(), ['2026-12-01-aaaaaaaa', '2026-12-02-bbbbbbbb'])
+  assert.equal(existsSync(path.join(mine, '2026-12-03-cccccccc')), true, 'one still going is left where it is')
+  assert.equal(existsSync(path.join(mine, '2026-12-02-bbbbbbbb')), false)
+  rmSync(base, { recursive: true, force: true })
+})
