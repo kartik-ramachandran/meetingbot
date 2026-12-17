@@ -6,6 +6,20 @@ out loud when someone speaks to it by name, notes action items it is asked to
 note, and writes up the notes when the meeting ends. Anyone can drive it from a
 web page: paste a meeting link, press **Send notetaker**, read the notes after.
 
+**[See Buddy on its website →](https://kartik-ramachandran.github.io/meetingbot/)**
+
+![Buddy's Meetings page: “Be present. We’ll take notes.”, with a box for a meeting link and Buddy, a 3D robot in headphones](docs/images/buddy.jpg)
+
+| The notes | The transcript |
+|---|---|
+| ![A meeting's notes: summary, decisions and action items](docs/images/notes.jpg) | ![The transcript, with who said what](docs/images/transcript.jpg) |
+| **My day** | **Heartbeat** |
+| ![The calendar, with the meeting on now](docs/images/day.jpg) | ![Heartbeat: what needs you today](docs/images/heartbeat.jpg) |
+| **Where meetings are kept** | **All your meetings** |
+| ![Settings: this computer, OneDrive, Dropbox or Google Drive](docs/images/storage.jpg) | ![The list of meetings](docs/images/meetings.jpg) |
+
+The pictures use made-up meetings and people.
+
 ## Architecture
 
 How Buddy works on a Windows PC:

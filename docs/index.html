@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Buddy · Be present. We’ll take notes.</title>
+  <meta name="description" content="Buddy joins your Teams, Google Meet and Zoom calls, listens, answers when you talk to it, and writes the notes. It runs on your own Windows computer, and you check the notes before anyone sees them.">
+  <meta property="og:title" content="Buddy: be present, we’ll take notes">
+  <meta property="og:description" content="An AI meeting notetaker for Teams, Meet and Zoom that runs on your own computer.">
+  <meta property="og:image" content="https://kartik-ramachandran.github.io/meetingbot/images/social.jpg">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#07150f">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="#" aria-label="Buddy, home"><img src="buddy-logo-light.svg" alt="buddy" width="150" height="44"></a>
+  <nav aria-label="On this page">
+    <a href="#notes">Notes</a>
+    <a href="#day">Your day</a>
+    <a href="#private">Private</a>
+    <a class="pill-link" href="https://github.com/kartik-ramachandran/meetingbot">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
+      GitHub
+    </a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero" aria-labelledby="hero-title">
+    <svg class="waves" viewBox="0 0 1440 400" preserveAspectRatio="none" aria-hidden="true">
+      <g fill="none" stroke="currentColor" stroke-width="1.2">
+        <path d="M0 260 C 240 200, 420 330, 720 250 S 1180 150, 1440 230"/>
+        <path d="M0 275 C 260 215, 430 345, 720 265 S 1190 165, 1440 245"/>
+        <path d="M0 290 C 280 230, 440 360, 720 280 S 1200 180, 1440 260"/>
+        <path d="M0 305 C 300 245, 450 375, 720 295 S 1210 195, 1440 275"/>
+        <path d="M0 320 C 320 260, 460 390, 720 310 S 1220 210, 1440 290"/>
+      </g>
+    </svg>
+    <div class="hero-copy">
+      <p class="kicker"><span class="dot"></span> For Microsoft Teams, Google Meet and Zoom</p>
+      <h1 id="hero-title">Be present.<br><span>We’ll take notes.</span></h1>
+      <p class="lede">Paste a meeting link. Buddy joins, listens, answers when you talk to it, and writes it all up. It runs on your own computer, and nobody gets the notes until you’ve checked them.</p>
+      <div class="ctas">
+        <a class="btn lime" href="https://github.com/kartik-ramachandran/meetingbot">Get Buddy on GitHub</a>
+        <a class="btn ghost" href="#notes">See what it does</a>
+      </div>
+    </div>
+    <figure class="window">
+      <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <img src="images/buddy.jpg" width="2000" height="1329" alt="Buddy's Meetings page: “Be present. We’ll take notes.”, a box for a meeting link with Join now and Schedule for later, and Buddy, a 3D robot in headphones, smiling beside it.">
+    </figure>
+  </section>
+
+  <section class="strip" aria-label="In short">
+    <div><strong>Joins as a guest</strong><span>Teams, Meet and Zoom, through their own web pages. You let it in like anyone else.</span></div>
+    <div><strong>Asks first</strong><span>It says it’s recording, out loud and in the chat. “Buddy, please leave” and it goes.</span></div>
+    <div><strong>Hears and speaks on your PC</strong><span>Whisper turns speech into text and Kokoro gives it a voice, both built in and free.</span></div>
+  </section>
+
+  <section class="feature" id="notes" aria-labelledby="notes-title">
+    <div class="copy">
+      <p class="eyebrow">The notes</p>
+      <h2 id="notes-title">Notes you’ll actually read.</h2>
+      <p>When the meeting ends, Buddy writes the summary, the decisions, the action items with who owns them and by when, and the questions still open.</p>
+      <ul class="ticks">
+        <li>Check and share: change anything, leave parts out, then send. Nothing goes out by itself.</li>
+        <li>Tick action items off as you do them.</li>
+        <li>Slides shown on screen go into the notes too.</li>
+      </ul>
+    </div>
+    <a class="shot" href="images/notes.jpg"><img src="images/notes.jpg" width="1800" height="1125" loading="lazy" alt="A meeting called Launch planning, with its notes: a lime summary card and a dark card of decisions."></a>
+  </section>
+
+  <section class="feature flip" aria-labelledby="said-title">
+    <div class="copy">
+      <p class="eyebrow">The transcript</p>
+      <h2 id="said-title">Every word, and who said it.</h2>
+      <p>Names come from the meeting itself, so the transcript reads like a conversation. Search it, download it, or ask Buddy about it.</p>
+    </div>
+    <a class="shot" href="images/transcript.jpg"><img src="images/transcript.jpg" width="1800" height="1125" loading="lazy" alt="The transcript of Launch planning: each line with the speaker's name, initials and the time it was said."></a>
+  </section>
+
+  <section class="talk" aria-labelledby="talk-title">
+    <h2 id="talk-title">Just talk to it.</h2>
+    <p>Say its name in the meeting, and it answers out loud.</p>
+    <div class="bubbles">
+      <p class="said">“Buddy, what did we decide about the launch?”</p>
+      <p class="reply">“The launch moves to the 18th, so testing gets two more days.”</p>
+      <p class="said">“Buddy, action item for Sam: tell the partners by Friday.”</p>
+      <p class="reply">“Noted: Sam tells the partners by Friday.”</p>
+      <p class="said">“Buddy, draft a rollout plan for what we just agreed.”</p>
+      <p class="reply">“On it. I’ll post the rollout plan in the chat.”</p>
+    </div>
+  </section>
+
+  <section class="feature" id="day" aria-labelledby="day-title">
+    <div class="copy">
+      <p class="eyebrow">My day</p>
+      <h2 id="day-title">Your week, at a glance.</h2>
+      <p>Your calendar, with what’s on now and what clashes. One press sends Buddy to the meeting you can’t make.</p>
+    </div>
+    <a class="shot" href="images/day.jpg"><img src="images/day.jpg" width="1800" height="1125" loading="lazy" alt="My day: the meeting on now with a timeline of the day, and the week's calendar below it."></a>
+  </section>
+
+  <section class="feature flip" aria-labelledby="beat-title">
+    <div class="copy">
+      <p class="eyebrow">Heartbeat</p>
+      <h2 id="beat-title">What needs you, and nothing else.</h2>
+      <p>Every so often Buddy reads your mail, calendar and chats, and lists what needs you, most urgent first, with the next step for each. It learns what you clear and what you skip. It only reads: it never sends, replies or deletes.</p>
+    </div>
+    <a class="shot" href="images/heartbeat.jpg"><img src="images/heartbeat.jpg" width="1800" height="1125" loading="lazy" alt="Heartbeat: “4 things need you”, with a list of items to do today and the checks it ran."></a>
+  </section>
+
+  <section class="feature" aria-labelledby="where-title">
+    <div class="copy">
+      <p class="eyebrow">Your files</p>
+      <h2 id="where-title">Your meetings, where you want them.</h2>
+      <p>Keep them on your computer, or in OneDrive, Dropbox or Google Drive, and that app backs them up. Buddy moves every meeting across and checks each one.</p>
+    </div>
+    <a class="shot" href="images/storage.jpg"><img src="images/storage.jpg" width="1800" height="1125" loading="lazy" alt="Settings, Where meetings are kept: this computer, OneDrive, Dropbox and Google Drive to choose from."></a>
+  </section>
+
+  <section class="private" id="private" aria-labelledby="private-title">
+    <div class="private-copy">
+      <p class="eyebrow">Private by design</p>
+      <h2 id="private-title">Your meetings stay yours.</h2>
+      <p>Buddy runs on your own Windows computer. Help shows exactly what does each job, and what leaves your computer.</p>
+    </div>
+    <div class="cards">
+      <div class="card"><span class="tag stays">Stays on your PC</span><h3>Whisper</h3><p>Turns the meeting’s speech into text.</p></div>
+      <div class="card"><span class="tag stays">Stays on your PC</span><h3>Kokoro</h3><p>Buddy’s voice, with 28 to choose from.</p></div>
+      <div class="card"><span class="tag">Your own account</span><h3>Claude</h3><p>Writes the notes and answers you, on the Claude account signed in on your computer.</p></div>
+      <div class="card"><span class="tag">You decide</span><h3>Your folder</h3><p>Audio, transcripts and notes, in one folder per meeting, wherever you choose.</p></div>
+    </div>
+  </section>
+
+  <section class="feature flip" aria-labelledby="all-title">
+    <div class="copy">
+      <p class="eyebrow">Meetings</p>
+      <h2 id="all-title">Several at once. Now or later.</h2>
+      <p>Paste a few links, each joining now or at a time you pick, talking back or taking notes only. Buddy also notices a call on your computer and asks whether to join.</p>
+    </div>
+    <a class="shot" href="images/meetings.jpg"><img src="images/meetings.jpg" width="1800" height="1125" loading="lazy" alt="The list of meetings: one on now waiting to be let in, one coming up, and today's with notes ready."></a>
+  </section>
+
+  <section class="end" aria-labelledby="end-title">
+    <h2 id="end-title">Be in the room. <span>Buddy’s got the notes.</span></h2>
+    <p>Free and open source, for Windows.</p>
+    <div class="ctas">
+      <a class="btn lime" href="https://github.com/kartik-ramachandran/meetingbot">Get Buddy on GitHub</a>
+      <a class="btn ghost" href="https://github.com/kartik-ramachandran/meetingbot#quick-start">How to set it up</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <img src="buddy-logo-light.svg" alt="buddy" width="110" height="32">
+  <p>Licensed under the <a href="https://github.com/kartik-ramachandran/meetingbot/blob/main/LICENSE">GNU AGPL 3.0</a>. Fonts: Bricolage Grotesque and Figtree (SIL Open Font Licence). Let everyone know before you record a meeting.</p>
+</footer>
+
+</body>
+</html>
