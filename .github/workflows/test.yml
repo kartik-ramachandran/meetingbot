@@ -1,0 +1,41 @@
+# Every push and pull request: the tests of all three parts, on Windows, where
+# Buddy runs. The bot's tests drive the Microsoft Edge that comes with the runner.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Server
+        working-directory: server
+        run: |
+          npm ci --no-audit --no-fund
+          node --experimental-test-module-mocks --test
+
+      - name: Bot
+        working-directory: bot
+        run: |
+          npm ci --no-audit --no-fund
+          node --test src/*.test.js src/avatar/*.test.js src/join/*.test.js
+
+      - name: Desktop app
+        working-directory: desktop
+        # Electron itself is not needed for these tests: no download.
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm test
