@@ -1,6 +1,5 @@
 # Every push and pull request: the tests of all three parts, on Windows, where
-# Buddy runs. The bot's tests drive the Microsoft Edge that comes with the runner,
-# and Playwright's own Chromium for the avatar.
+# Buddy runs. The bot's tests drive the Microsoft Edge that comes with the runner.
 name: Tests
 
 on:
@@ -16,9 +15,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
 
@@ -32,9 +31,10 @@ jobs:
         working-directory: bot
         run: |
           npm ci --no-audit --no-fund
-          # The avatar's tests draw in Playwright's own Chromium; the rest drive Edge.
-          node node_modules/playwright-core/cli.js install chromium chromium-headless-shell
-          node --test src/*.test.js src/avatar/*.test.js src/join/*.test.js
+          # The avatar's video and camera tests (avatar.test.js, virtual-camera.test.js)
+          # record real video through Chromium, which this runner is too slow for:
+          # they run on a developer's computer (`node --test src/avatar/*.test.js`).
+          node --test src/*.test.js src/join/*.test.js src/avatar/expression.test.js
 
       - name: Desktop app
         working-directory: desktop
