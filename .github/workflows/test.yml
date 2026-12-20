@@ -1,5 +1,6 @@
 # Every push and pull request: the tests of all three parts, on Windows, where
-# Buddy runs. The bot's tests drive the Microsoft Edge that comes with the runner.
+# Buddy runs. The bot's tests drive the Microsoft Edge that comes with the runner,
+# and Playwright's own Chromium for the avatar.
 name: Tests
 
 on:
@@ -31,6 +32,8 @@ jobs:
         working-directory: bot
         run: |
           npm ci --no-audit --no-fund
+          # The avatar's tests draw in Playwright's own Chromium; the rest drive Edge.
+          node node_modules/playwright-core/cli.js install chromium chromium-headless-shell
           node --test src/*.test.js src/avatar/*.test.js src/join/*.test.js
 
       - name: Desktop app
