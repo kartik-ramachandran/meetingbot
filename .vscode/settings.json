@@ -1,0 +1,12 @@
+{
+  // Built copies of the app: VS Code watching or searching them holds their
+  // files open, and then Windows won't let a new build replace them.
+  "files.watcherExclude": {
+    "**/desktop/dist*/**": true,
+    "**/desktop/stage/**": true
+  },
+  "search.exclude": {
+    "**/desktop/dist*": true,
+    "**/desktop/stage": true
+  }
+}
