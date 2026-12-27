@@ -33,7 +33,8 @@ const STATUS = {
 const NOT_LET_IN = { label: 'Not let in', tone: 'bad', step: -1, guide: '' }
 const DECLINED = { label: 'Asked to leave', tone: '', step: -1, guide: 'Someone in the meeting asked Buddy to leave, so it did. Nothing it heard was kept.' }
 const NO_NOTES = { label: 'Transcript only', tone: 'wait', step: 4, guide: '' }
-const statusOf = m => (m.declined && m.status === 'cancelled' ? DECLINED : m.status === 'failed' && m.notLetIn ? NOT_LET_IN : m.status === 'done' && m.summaryError ? NO_NOTES : STATUS[m.status] || STATUS.failed)
+const PAUSED = { label: 'Paused', tone: 'wait', step: 2, guide: '' }
+const statusOf = m => (m.status === 'recording' && m.pausedAt ? PAUSED : m.declined && m.status === 'cancelled' ? DECLINED : m.status === 'failed' && m.notLetIn ? NOT_LET_IN : m.status === 'done' && m.summaryError ? NO_NOTES : STATUS[m.status] || STATUS.failed)
 const ACTIVE = new Set(['scheduled', 'starting', 'joining', 'recording', 'summarising'])
 const STEPS = ['Sent', 'Let in', 'Recording', 'Notes ready']
 
@@ -877,6 +878,10 @@ function meetingHead(m) {
       route()
     })
     if (m.stopRequested) stop.disabled = true
+    // "Buddy, give us five minutes" pauses it; so does this.
+    if (m.status === 'recording' && !here && !m.stopRequested) actions.push(m.pausedAt
+      ? act('mh-main', 'play', 'Carry on', async b => { if (await post('resume', b)) route() })
+      : act('mh-quiet', 'pause', 'Pause notes', async b => { if (await post('pause', b)) route() }))
     actions.push(stop)
   }
   if (m.status === 'scheduled') actions.push(act('mh-quiet', 'remove', 'Cancel', async b => {
@@ -896,7 +901,7 @@ function meetingHead(m) {
   const place = PLATFORMS[m.platform] || { name: 'Meeting', icon: 'meetings' }
   const took = m.recordingSince && (m.status === 'recording' ? `Recording for ${duration(m.recordingSince)}` : m.endedAt ? duration(m.recordingSince, m.endedAt) : null)
   const people = m.attendees || []
-  return h('section', { class: `mh ${s.tone}${live ? ' live' : ''}`, 'aria-live': 'polite' },
+  return h('section', { class: `mh ${s.tone}${live ? ' live' : ''}${s === PAUSED ? ' paused' : ''}`, 'aria-live': 'polite' },
     h('div', { class: 'mh-top' },
       h('p', { class: 'mh-status' }, live ? h('span', { class: 'next-dot', 'aria-hidden': 'true' }) : icon(m.status in STATUS ? m.status : 'info'), s.label),
       h('h1', {}, nameOf(m)),
@@ -908,8 +913,11 @@ function meetingHead(m) {
       // "Let in" is what it is waiting for, not what has happened.
       h('li', { class: i < s.step ? 'done' : i === s.step ? 'now' : null, 'aria-current': i === s.step ? 'step' : null }, m.status === 'joining' && i === s.step ? 'Waiting to be let in' : label))),
     s.guide && h('p', { class: 'mh-guide' }, s.guide),
-    m.status === 'recording' && !here && h('p', { class: 'mh-guide' }, icon('tip'), m.talk
-      ? `Say “${m.botName}, what did we decide about…?” and it answers out loud.`
+    m.status === 'recording' && !here && m.pausedAt && h('p', { class: 'mh-paused' }, icon('pause'),
+      h('span', {}, h('strong', {}, `Paused for ${duration(m.pausedAt)}. `),
+        `Buddy isn’t taking notes or talking, and won’t come back on its own. Say “${m.botName}, we’re back” or press Carry on.`)),
+    m.status === 'recording' && !here && !m.pausedAt && h('p', { class: 'mh-guide' }, icon('tip'), m.talk
+      ? `Say “${m.botName}, what did we decide about…?” and it answers out loud. “${m.botName}, give us five minutes” pauses it.`
       : `Anyone can say “${m.botName}, note that…” and it goes in the notes.`))
 }
 

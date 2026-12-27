@@ -1,7 +1,7 @@
 {
   "name": "notetaker-desktop",
   "productName": "Buddy",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "description": "Buddy: send it to your Teams, Meet or Zoom meetings for notes, from your own Windows PC.",

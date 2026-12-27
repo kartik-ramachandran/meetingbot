@@ -124,7 +124,7 @@ export async function extractRequests({ botName, attendees = [], before = '', te
   return { provider: result.provider, requests: parse(result.text) }
 }
 
-function conversationSystem(botName) {
+function conversationSystem(botName, quiet = false) {
   return `You are "${botName}", an AI notetaker sitting in a live meeting. People
 can speak to you by name and you answer out loud.
 
@@ -157,19 +157,33 @@ When they speak to you:
   If the transcript does not contain the answer, say so briefly. Never invent
   facts, names or dates.
 - If they greet you, greet them back briefly.
+- If they ask you to give them a minute or some time, to hold on, to stop
+  talking, to keep quiet or to stop taking notes for a bit, set "quiet" to
+  true and say a few words, e.g. "Sure, I'll pause the notes till you call
+  me." From then on you take no notes and say nothing. Never say you will
+  come back, check in or speak up after a while: you only speak when spoken
+  to.
 
 Your reply is spoken aloud: one or two short sentences, plain conversational
 English, no lists, no markdown, no emoji.
-
+${quiet ? `
+They asked you to keep quiet a while ago, and the notes are paused. They may
+still be talking about you, or about the time they asked for: that is not
+said to you. Answer only when someone clearly speaks to you by name and asks
+or tells you something; otherwise reply null. When you do answer, the notes
+carry on.
+` : ''}
 Reply with JSON only, no other text:
-{"reply":"what you say out loud, or null","requests":[{"kind":"action|decision|note|task","text":"clean one-line note","owner":"name or null","due":"when or null","quote":"the words that asked for it"}]}`
+{"reply":"what you say out loud, or null","quiet":false,"requests":[{"kind":"action|decision|note|task","text":"clean one-line note","owner":"name or null","due":"when or null","quote":"the words that asked for it"}]}`
 }
 
 /**
  * Answer someone who spoke to the bot, and pick up anything they asked it to
  * record. One quick model call does both, so a reply is not held up by a
  * second round trip.
- * @returns {Promise<{provider: string|null, reply: string|null, requests: object[]}>}
+ * Told `quiet`, it answers only when clearly spoken to; it reports `quiet`
+ * when it was just asked to keep quiet. It never comes back on its own.
+ * @returns {Promise<{provider: string|null, reply: string|null, quiet: boolean, requests: object[]}>}
  */
 /**
  * The "reply" of a reply still being written: { text, done }, or null before
@@ -195,7 +209,7 @@ export function replySoFar(written) {
   return { text: out, done: false }
 }
 
-export async function converse({ botName, attendees = [], earlier = '', text, after = '', onReply }) {
+export async function converse({ botName, attendees = [], earlier = '', text, after = '', quiet = false, onReply }) {
   const prompt = [
     attendees.length ? `People in the meeting: ${attendees.join(', ')}. Use these spellings for names.` : '',
     'Recent transcript:',
@@ -205,15 +219,17 @@ export async function converse({ botName, attendees = [], earlier = '', text, af
     after.trim(),
   ].filter(Boolean).join('\n')
 
-  const result = await ask(conversationSystem(botName), prompt, { fast: true, onText: onReply && (written => { const so = replySoFar(written); if (so) onReply(so.text, so.done) }) })
-  if (!result) return { provider: null, reply: null, requests: [] }
+  const result = await ask(conversationSystem(botName, quiet), prompt, { fast: true, onText: onReply && (written => { const so = replySoFar(written); if (so) onReply(so.text, so.done) }) })
+  if (!result) return { provider: null, reply: null, quiet: false, requests: [] }
   const requests = parse(result.text)
   let reply = null
+  let hush = false
   try {
     const body = JSON.parse(result.text.slice(result.text.indexOf('{'), result.text.lastIndexOf('}') + 1))
     if (typeof body.reply === 'string' && body.reply.trim() && body.reply.trim().toLowerCase() !== 'null') {
       reply = body.reply.trim().slice(0, 400)
     }
+    hush = body.quiet === true
   } catch { /* parse() already threw for bad JSON; this is belt and braces */ }
-  return { provider: result.provider, reply, requests }
+  return { provider: result.provider, reply, quiet: hush, requests }
 }

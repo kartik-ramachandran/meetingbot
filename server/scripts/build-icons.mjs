@@ -53,6 +53,7 @@ const ICONS = {
   cost: ['duotone', 'currency-circle-dollar'],
   lightning: ['fill', 'lightning'],
   play: ['fill', 'play'],
+  pause: ['duotone', 'pause-circle'],
   action: ['duotone', 'check-square'],
   decision: ['duotone', 'seal-check'],
   note: ['duotone', 'note-pencil'],

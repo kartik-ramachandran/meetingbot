@@ -9,7 +9,7 @@
 // can run anywhere, reading the files from Blob Storage when hosted.
 
 import { readImportedChat } from './teamschat.js'
-import { writeFile, appendFile, rm, mkdir, readdir } from 'node:fs/promises'
+import { writeFile, readFile, appendFile, rm, mkdir, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { transcribeSegment } from './transcribe.js'
 import { summarise, warmCli } from './summarise.js'
@@ -63,6 +63,55 @@ function liveState(meetingId) {
 
 const botNameOf = meetingId => store.cached(meetingId)?.botName || 'Buddy'
 
+// "Buddy, give us five minutes": it stops talking and stops taking notes. No
+// timer brings it back; it carries on when someone says its name to it, or
+// when Resume is pressed in the app. The pause is kept on the meeting, so the
+// app shows it and a restart does not quietly end it.
+//
+// The pause runs from when the request was said to when Buddy was called
+// back. A piece of the recording that straddles either end keeps what was
+// said outside the pause and loses only what was said in it (keptOutside).
+// Without timing for a piece, it is all kept or all dropped: dropped if it
+// arrived in a pause or just after one (a piece covers the 25 s before it).
+const RESUME_GRACE_MS = 30_000
+export const isPaused = meetingId => Boolean(store.cached(meetingId)?.pausedAt)
+export function notesPaused(meetingId, now = Date.now()) {
+  const rec = store.cached(meetingId)
+  return Boolean(rec?.pausedAt) || now - Date.parse(rec?.resumedAt || 0) < RESUME_GRACE_MS
+}
+
+/** The parts of [start, end) (epoch ms) that fall in a pause, still open or over. */
+export function pausedSpans(meetingId, start, end) {
+  const rec = store.cached(meetingId)
+  const all = [...(rec?.pauses || []), ...(rec?.pausedAt ? [{ from: rec.pausedAt, to: null }] : [])]
+  return all.map(p => [Date.parse(p.from), p.to ? Date.parse(p.to) : Infinity])
+    .filter(([a, b]) => a < end && b > start)
+    .map(([a, b]) => [Math.max(a, start), Math.min(b, end)])
+}
+
+/** Pauses and carrying on, for the realtime voice (realtime.js). */
+export const pausing = new EventEmitter()
+
+export async function pauseNotes(meetingId, at = Date.now()) {
+  if (isPaused(meetingId)) return
+  await store.update(meetingId, { pausedAt: new Date(at).toISOString() })
+  pausing.emit('change', meetingId, true)
+  console.log(`[live]  ${meetingId} paused: not talking, not taking notes`)
+}
+
+export async function resumeNotes(meetingId, at = Date.now()) {
+  const rec = await store.get(meetingId)
+  if (!rec?.pausedAt) return false
+  const from = rec.pausedAt, to = new Date(Math.max(at, Date.parse(from))).toISOString()
+  await store.update(meetingId, { pausedAt: null, resumedAt: to, pauses: [...(rec.pauses || []), { from, to }] })
+  pausing.emit('change', meetingId, false)
+  const mins = Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 60_000))
+  await appendFile(path.join(store.meetingDir(meetingId), 'transcript.txt'),
+    `[Notes paused for ${mins} minute${mins === 1 ? '' : 's'}: nothing said then was kept]\n`).catch(() => {})
+  console.log(`[live]  ${meetingId} carried on after ${mins} min`)
+  return true
+}
+
 export function queueTranscription(meetingId, file, segment, speechContext = null) {
   const previous = chains.get(meetingId) || Promise.resolve()
   const next = previous.then(async () => {
@@ -71,7 +120,11 @@ export function queueTranscription(meetingId, file, segment, speechContext = nul
       // who "the only other person" is uses only the people steadily there.
       const people = await steadyAttendees(meetingId)
       const names = [botNameOf(meetingId), 'Buddy', 'Notetaker', ...new Set([...people, ...(speechContext?.participantNames || [])])]
-      const result = await transcribeSegment(file, { names, detailed: true })
+      const heard = await transcribeSegment(file, { names, detailed: true })
+      // A reply being worked out may be "Sure, I'll pause the notes": wait
+      // for it, so the pause it starts is known before anything is kept.
+      await (utterChains.get(meetingId) || Promise.resolve())
+      const result = heard && await keptOutside(meetingId, file, heard, speechContext)
       const text = result?.text
       if (!text) return
       // Told no while this was being worked out: it is not written down.
@@ -89,6 +142,53 @@ export function queueTranscription(meetingId, file, segment, speechContext = nul
   })
   chains.set(meetingId, next)
   return next
+}
+
+/**
+ * What a piece of the recording heard outside any pause. The phrases said in
+ * one are dropped, and in a WAV that stretch is made silent; a recording it
+ * cannot cut is deleted. null when none of it is kept.
+ */
+async function keptOutside(meetingId, file, result, context) {
+  const begun = Date.parse(context?.recordingStartedAt || '')
+  if (!Number.isFinite(begun) || !context) {
+    // No timing: as it was when it arrived (see bot-api.js).
+    return result
+  }
+  const start = begun + context.startMs, end = begun + context.endMs
+  const spans = pausedSpans(meetingId, start, end)
+  if (!spans.length) return result
+  const inPause = p => spans.some(([a, b]) => {
+    const mid = start + (p.startMs + p.endMs) / 2
+    return mid >= a && mid < b
+  })
+  const timed = (result.phrases || []).filter(p => Number.isFinite(p.startMs) && Number.isFinite(p.endMs))
+  const phrases = timed.length === (result.phrases || []).length ? timed.filter(p => !inPause(p)) : []
+  await silence(file, spans.map(([a, b]) => [a - start, b - start])).catch(() => rm(file, { force: true }))
+  if (!phrases.length) return null
+  return { ...result, text: phrases.map(p => p.text.trim()).join(' '), phrases }
+}
+
+/** Make [from, to) ms of a 16-bit PCM WAV silent; anything else is deleted. */
+export async function silence(file, spans) {
+  if (!file.toLowerCase().endsWith('.wav')) return rm(file, { force: true })
+  const wav = await readFile(file)
+  if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') return rm(file, { force: true })
+  let at = 12, fmt = null
+  while (at + 8 <= wav.length) {
+    const id = wav.toString('ascii', at, at + 4), size = wav.readUInt32LE(at + 4)
+    if (id === 'fmt ') fmt = { channels: wav.readUInt16LE(at + 10), rate: wav.readUInt32LE(at + 12), bits: wav.readUInt16LE(at + 22) }
+    if (id === 'data' && fmt) {
+      const frame = fmt.channels * fmt.bits / 8, data = at + 8, frames = Math.floor(Math.min(size, wav.length - data) / frame)
+      for (const [a, b] of spans) {
+        const from = Math.max(0, Math.floor(a / 1000 * fmt.rate)), to = Math.min(frames, Math.ceil(b / 1000 * fmt.rate))
+        if (to > from) wav.fill(fmt.bits === 8 ? 128 : 0, data + from * frame, data + to * frame)
+      }
+      return writeFile(file, wav)
+    }
+    at += 8 + size + (size % 2)
+  }
+  return rm(file, { force: true })
 }
 
 /** When everything heard so far has been transcribed. */
@@ -285,6 +385,7 @@ async function handleUtterance(meetingId, audio, heardAt) {
   try {
     text = await transcribeSegment(file, { names: [botName, 'Buddy', 'Notetaker', ...(await readAttendees(meetingId))] })
   } finally {
+    if (isPaused(meetingId)) await rm(file, { force: true })
     // Keep the last few for troubleshooting; they go when the meeting does.
     const kept = (await readdir(dir)).filter(f => f.endsWith('.wav')).sort()
     for (const old of kept.slice(0, -10)) await rm(path.join(dir, old), { force: true })
@@ -296,7 +397,7 @@ async function handleUtterance(meetingId, audio, heardAt) {
   if (askedToGo(text, botName)) { await toldToGo(meetingId); return }
 
   const recent = recentSpeech.get(meetingId) || []
-  recent.push({ at: heardAt, text })
+  if (!isPaused(meetingId)) recent.push({ at: heardAt, text })
   recentSpeech.set(meetingId, recent.slice(-20))
 
   // "Notetaker," … pause … "what did we decide?" arrives as two utterances.
@@ -337,6 +438,7 @@ const answeredAt = new Map()     // meetingId -> when it last answered someone
  * when this may be a reply to what Buddy just said.
  */
 async function onlyWhenNamed(meetingId, text, botName, heardAt) {
+  if (isPaused(meetingId)) return true
   if (await summaryProvider() !== 'claude-cli' || nearlyNamed(text, botName)) return false
   const keepingUp = Date.now() - heardAt < 8000
   return !(keepingUp && heardAt - (answeredAt.get(meetingId) ?? -Infinity) < 45_000)
@@ -353,18 +455,24 @@ async function respond(meetingId, text, heardAt, sttMs) {
   const recent = (recentSpeech.get(meetingId) || []).filter(r => r.at < heardAt).map(r => r.text).join(' ')
   const llmStart = Date.now()
   const voice = sayAsItComes(meetingId)
-  const { provider, reply, requests } = await converse({
+  const wasQuiet = isPaused(meetingId)
+  const { provider, reply, quiet, requests } = await converse({
     botName,
     attendees: await readAttendees(meetingId),
     earlier: `${transcriptSoFar.slice(-3000)}\n${recent}`,
     text,
+    quiet: wasQuiet,
     onReply: (so, done) => voice.hear(so, done),
   })
   const llmMs = Date.now() - llmStart
   await saveRequests(meetingId, requests, 0)
+  if (quiet) { await pauseNotes(meetingId, heardAt); answeredAt.delete(meetingId) }
+  else if (reply && wasQuiet) await resumeNotes(meetingId, heardAt)
   if (!reply) return
   const { voice: spokeWith, firstAt, cut } = await voice.said(reply)
-  answeredAt.set(meetingId, Date.now())
+  // No follow-up window after "Sure, I'll keep quiet": what comes next is
+  // people talking to each other.
+  if (!quiet) answeredAt.set(meetingId, Date.now())
   const firstMs = firstAt ? firstAt - heardAt : null
   const entry = { at: new Date().toISOString(), heard: text.slice(0, 600), reply, voice: spokeWith, ...(cut ? { cut: true } : {}),
     timing: { sttMs, llmMs, firstVoiceMs: firstMs, provider } }
@@ -595,6 +703,9 @@ export async function writeRecap(meetingId) {
 async function writeNotes(meetingId) {
   await (chains.get(meetingId) || Promise.resolve())
   chains.delete(meetingId)
+  answeredAt.delete(meetingId)
+  // Ended while paused: the pause ends with it, and the notes say so.
+  await resumeNotes(meetingId).catch(() => {})
 
   // A mention in the very last segment has no next segment to wait for.
   const state = live.get(meetingId)

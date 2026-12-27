@@ -25,7 +25,7 @@ import { mkdir, writeFile, appendFile } from 'node:fs/promises'
 import path from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import * as store from './store.js'
-import { hush, queueTranscription, transcribed, finish, waitForSpeech, queueUtterance, listenForNo, readSummary, screenSeen, writeRecap } from './pipeline.js'
+import { hush, isPaused, notesPaused, pausedSpans, queueTranscription, transcribed, finish, waitForSpeech, queueUtterance, listenForNo, readSummary, screenSeen, writeRecap } from './pipeline.js'
 import * as settings from './settings.js'
 import { describeScreen } from './vision.js'
 import { chatText } from './chat-format.js'
@@ -166,6 +166,16 @@ async function handleBot(req, res, meetingId, action) {
 
       if (!audio) return send(res, 400, { error: 'missing audio part' })
 
+      // Paused ("Buddy, give us five minutes"): nothing heard in the pause is
+      // kept. A piece that is all pause is not saved at all; one that
+      // straddles it is cut after it is transcribed (pipeline.js). Without
+      // its timing, a piece that arrives in or just after a pause goes.
+      const begun = Date.parse(speechContext?.recordingStartedAt || '')
+      if (Number.isFinite(begun)) {
+        const start = begun + speechContext.startMs, end = begun + speechContext.endMs
+        if (pausedSpans(meetingId, start, end).reduce((n, [a, b]) => n + b - a, 0) >= end - start) return send(res, 200, { ok: true, paused: true })
+      } else if (notesPaused(meetingId)) return send(res, 200, { ok: true, paused: true })
+
       await mkdir(dir, { recursive: true })
 
       const segment = (rec?.segments ?? 0) + 1
@@ -248,7 +258,7 @@ async function handleBot(req, res, meetingId, action) {
         if (declined) return send(res, 200, { ok: true, leave: true })
         res.leave = true
       }
-      const lines = messages.slice(0, 200).filter(m => typeof m?.text === 'string' && m.text.trim()).map(m => JSON.stringify({
+      const lines = isPaused(meetingId) ? [] : messages.slice(0, 200).filter(m => typeof m?.text === 'string' && m.text.trim()).map(m => JSON.stringify({
         at, from: typeof m.from === 'string' && m.from ? m.from.slice(0, 120) : 'Someone',
         ...(typeof m.time === 'string' ? { time: m.time.slice(0, 40) } : {}), text: m.text.slice(0, 4000),
       }))
@@ -285,6 +295,7 @@ async function handleBot(req, res, meetingId, action) {
     if (action === 'screen') {
       const jpeg = await readBody(req, 8 * 1024 * 1024)
       if (settings.get().readScreens === false) return send(res, 200, { keep: false })
+      if (isPaused(meetingId)) return send(res, 200, { kind: 'unread' })
       const seen = await describeScreen(jpeg).catch(e => { console.error(`[screen] ${meetingId} could not read: ${e.message}`); return undefined })
       if (seen === null) {
         console.log(`[screen] ${meetingId} — nothing set up can read pictures; not keeping them`)

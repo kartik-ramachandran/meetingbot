@@ -457,6 +457,12 @@ and [OpenAI speech to text](https://developers.openai.com/api/docs/guides/speech
   `TASK_MAX_CONCURRENT` (2), `TASK_MAX_PER_MEETING` (10) and `TASK_TIMEOUT_MS`
   (10 minutes) are the limits. Hosted, the meeting runner waits up to
   `TASK_DRAIN_MS` (10 minutes) for work still running before it exits.
+- **Pauses when asked.** "Buddy, give us five minutes" (or "hold on", "keep
+  quiet") stops it talking and taking notes. No timer brings it back: it carries
+  on only when someone says its name to it ("Buddy, we're back") or presses
+  Carry on on the meeting's page. Nothing said in the pause is kept: those
+  phrases are left out of the transcript, that stretch of the audio is made
+  silent, and the transcript says where the gap was.
 - **Leaves when told.** Say "Buddy, you can leave" (with the live voice on), or
   write it in the meeting chat. It also leaves by itself when the meeting ends
   or everyone else has gone. It never sends the notes to anyone by itself: you

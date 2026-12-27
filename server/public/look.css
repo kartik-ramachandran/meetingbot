@@ -344,3 +344,6 @@ input[type="radio"]:checked::before { background: var(--ink); } input[type="chec
 /* In its own window, the bar is always there to hold. */
 .own-bar .top { position: sticky; }
 @media (forced-colors: active) { .hh h1 span { -webkit-text-fill-color: currentColor; } .stage { display: none; } }
+/* Paused: "Buddy, give us five minutes". Calm amber, so it reads as on hold, not broken. */
+.mh-paused { display: flex; align-items: flex-start; gap: 12px; margin: 4px 0 0; padding: 14px 18px; border-radius: 18px; background: linear-gradient(135deg, #ffd66b24, #ffd66b0d); border: 1px solid #ffd66b47; color: #fff3cf; font-size: 14px; line-height: 1.5; } .mh-paused svg { flex: none; width: 22px; height: 22px; color: #ffd66b; } .mh-paused strong { color: #ffe9a6; }
+.mh.live.paused:not(.hb) .mh-status { background: #ffd66b; color: #3b2b00; } .mh.live.paused:not(.hb) .next-dot { animation: none; background: #3b2b00; box-shadow: 0 0 0 4px #3b2b0026; }

@@ -38,7 +38,7 @@ import { setup, catalog, summaryProvider } from './providers.js'
 import { visionProvider } from './vision.js'
 import * as storage from './storage.js'
 import * as settings from './settings.js'
-import { finish, botGone, readScreens, readMeetingChat, readTranscriptWithReplies, readTranscript, readTranscriptTurns, readSummary, readAttendees, readRequested, readConversation, prepareGreeting, retryNotesLater } from './pipeline.js'
+import { finish, botGone, readScreens, readMeetingChat, readTranscriptWithReplies, readTranscript, readTranscriptTurns, readSummary, readAttendees, readRequested, readConversation, prepareGreeting, retryNotesLater, pauseNotes, resumeNotes } from './pipeline.js'
 import { VOICES, voiceProviders, voiceFor, listVoices, synthesize } from './tts.js'
 import { realtimeConfigured, useRealtime, pickedVoice, REALTIME_VOICE } from './realtime.js'
 import { estimate, hint, TALK_PER_HOUR, CLAUDE_MODELS, FREE } from './costs.js'
@@ -813,7 +813,7 @@ export async function handleApp(req, res, { port }) {
     return res.end(jpeg)
   }
 
-  const m = /^\/api\/app\/meetings\/([^/]+)(?:\/(log|stop|retry|chat|notes|share))?$/.exec(pathname)
+  const m = /^\/api\/app\/meetings\/([^/]+)(?:\/(log|stop|retry|chat|notes|share|pause|resume))?$/.exec(pathname)
   if (m) {
     const rec = store.ID_PATTERN.test(m[1]) ? await store.get(m[1]) : null
     // Someone else's meeting looks exactly like one that does not exist.
@@ -823,6 +823,13 @@ export async function handleApp(req, res, { port }) {
     if (!action && req.method === 'DELETE') return deleteMeeting(res, rec)
     if (action === 'log' && req.method === 'GET') return meetingLog(res, rec)
     if (action === 'stop' && req.method === 'POST') return stopMeeting(res, rec)
+    // Pause the notes, or carry on: the same as "Buddy, give us five minutes"
+    // and saying its name again.
+    if ((action === 'pause' || action === 'resume') && req.method === 'POST') {
+      if (rec.status !== 'recording' || rec.platform === 'here') throw fail(409, 'Buddy isn’t taking notes in this meeting right now.')
+      await (action === 'pause' ? pauseNotes(rec.id) : resumeNotes(rec.id))
+      return send(res, 200, store.publicView(await store.get(rec.id)))
+    }
     if (action === 'retry' && req.method === 'POST') return retryMeeting(res, rec, port, user)
     if (action === 'chat') return chatAction(req, res, rec, user)
     // What would be shared, changes to it, and the yes or no (share.js).
